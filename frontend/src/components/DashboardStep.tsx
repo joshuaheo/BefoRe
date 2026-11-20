@@ -1,0 +1,758 @@
+import { useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  Calendar,
+  CheckCircle2,
+  Filter,
+  Heart,
+  Info,
+  ListChecks,
+  MessageSquareText,
+  Moon,
+  Search,
+  ShieldAlert,
+  SlidersHorizontal,
+  Sparkles,
+} from 'lucide-react';
+import type {
+  ActionStatus,
+  ActivityItem,
+  AnalysisMode,
+  AnalysisStatus,
+  BatchProgress,
+  PersonalTasteTag,
+  Platform,
+  ReviewPriority,
+  SessionMetrics,
+} from '../types/activity';
+import { getLocalYear, getUserTimeZoneLabel, isLateNightLocal } from '../utils/formatters';
+import { AnalysisProgressBanner } from './AnalysisProgressBanner';
+import { ActivityCard } from './ActivityCard';
+import { FocusCleanupMode } from './FocusCleanupMode';
+
+interface DashboardStepProps {
+  items: ActivityItem[];
+  analysisMode: AnalysisMode;
+  batches: BatchProgress[];
+  isAnalyzing: boolean;
+  wasCancelled: boolean;
+  totalTargetComments: number;
+  completedTargetComments: number;
+  metrics: SessionMetrics;
+  onCancelAnalysis: () => void;
+  onRetryFailedBatches: () => void;
+  onUpdateActionStatus: (id: string, status: ActionStatus) => void;
+  onToggleSelectedForCleanup: (id: string) => void;
+  onMarkOriginalOpened: (id: string) => void;
+  onToggleSourceUnavailable: (id: string) => void;
+  onRequestOptionalLikeAnalysis: (id: string) => Promise<void>;
+  onGoToScope: () => void;
+}
+
+type MainTab = 'COMMENTS' | 'LIKES' | 'DONE';
+type PriorityFilter = 'ALL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'NULL_STATUS';
+
+export function DashboardStep({
+  items,
+  analysisMode,
+  batches,
+  isAnalyzing,
+  wasCancelled,
+  totalTargetComments,
+  completedTargetComments,
+  metrics,
+  onCancelAnalysis,
+  onRetryFailedBatches,
+  onUpdateActionStatus,
+  onToggleSelectedForCleanup,
+  onMarkOriginalOpened,
+  onToggleSourceUnavailable,
+  onRequestOptionalLikeAnalysis,
+  onGoToScope,
+}: DashboardStepProps) {
+  const [mainTab, setMainTab] = useState<MainTab>('COMMENTS');
+  const [focusMode, setFocusMode] = useState(false);
+
+  // 검색 & 필터 상태
+  const [searchQuery, setSearchQuery] = useState('');
+  const [platformFilter, setPlatformFilter] = useState<'ALL' | Platform>('ALL');
+  const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>('ALL');
+  const [analysisStatusFilter, setAnalysisStatusFilter] = useState<'ALL' | AnalysisStatus>('ALL');
+  const [actionStatusFilter, setActionStatusFilter] = useState<'ALL' | ActionStatus>('ALL');
+
+  // 시간·시기 탐색 필터 (조회 편의 전용 — 위험도 상승 없음)
+  const [beforeYear, setBeforeYear] = useState<number | 'ALL'>('ALL');
+  const [lateNightOnly, setLateNightOnly] = useState(false);
+
+  // 개인 취향 필터 (기본 OFF! 유해 표현 통계와 완전 분리)
+  const [tasteFilterEnabled, setTasteFilterEnabled] = useState(false);
+  const [selectedTasteTag, setSelectedTasteTag] = useState<'ALL_TASTE' | PersonalTasteTag>('ALL_TASTE');
+
+  const userTimeZone = useMemo(() => getUserTimeZoneLabel(), []);
+
+  // === 엄격히 분리된 통계 집계 (기획서 4-3, 4-4, 7-3, 11-3) ===
+  const stats = useMemo(() => {
+    const comments = items.filter((i) => i.type === 'COMMENT');
+    const likes = items.filter((i) => i.type === 'LIKE');
+
+    // 댓글 분석 상태별 분리 집계 (실패·보류·미분석을 절대 LOW나 성공에 합산하지 않음)
+    const succeeded = comments.filter((c) => c.analysisStatus === 'SUCCEEDED');
+    const undetermined = comments.filter((c) => c.analysisStatus === 'UNDETERMINED');
+    const failed = comments.filter((c) => c.analysisStatus === 'FAILED');
+    const notAnalyzed = comments.filter(
+      (c) =>
+        c.analysisStatus === 'PENDING' ||
+        c.analysisStatus === 'ANALYZING' ||
+        c.analysisStatus === 'NOT_REQUESTED'
+    );
+
+    const high = succeeded.filter((c) => c.reviewPriority === 'HIGH');
+    const medium = succeeded.filter((c) => c.reviewPriority === 'MEDIUM');
+    const low = succeeded.filter((c) => c.reviewPriority === 'LOW');
+
+    // 개인 취향 후보 (유해 통계 미포함, 별도 참조용)
+    const tasteTagged = comments.filter((c) => c.tasteTags.length > 0);
+
+    // 정리 진행률: 정리 완료로 표시한 수 / 정리 대상으로 선택한 수 (분모 명시)
+    const cleanupTargets = items.filter((i) => i.selectedForCleanup);
+    const cleanupDoneInTargets = cleanupTargets.filter(
+      (i) => i.actionStatus === 'USER_MARKED_DONE'
+    );
+    const allMarkedDone = items.filter((i) => i.actionStatus === 'USER_MARKED_DONE');
+
+    return {
+      totalComments: comments.length,
+      totalLikes: likes.length,
+      succeededCount: succeeded.length,
+      undeterminedCount: undetermined.length,
+      failedCount: failed.length,
+      notAnalyzedCount: notAnalyzed.length,
+      highCount: high.length,
+      mediumCount: medium.length,
+      lowCount: low.length,
+      tasteTaggedCount: tasteTagged.length,
+      cleanupTargetCount: cleanupTargets.length,
+      cleanupDoneInTargetsCount: cleanupDoneInTargets.length,
+      allMarkedDoneCount: allMarkedDone.length,
+    };
+  }, [items]);
+
+  const cleanupProgressPercent =
+    stats.cleanupTargetCount > 0
+      ? Math.round((stats.cleanupDoneInTargetsCount / stats.cleanupTargetCount) * 100)
+      : 0;
+
+  // 필터링 + 우선순위 정렬
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+
+    const base = items.filter((item) => {
+      if (mainTab === 'COMMENTS' && item.type !== 'COMMENT') return false;
+      if (mainTab === 'LIKES' && item.type !== 'LIKE') return false;
+      if (mainTab === 'DONE' && item.actionStatus !== 'USER_MARKED_DONE') return false;
+
+      if (platformFilter !== 'ALL' && item.platform !== platformFilter) return false;
+
+      if (mainTab === 'COMMENTS') {
+        if (priorityFilter === 'HIGH' && !(item.analysisStatus === 'SUCCEEDED' && item.reviewPriority === 'HIGH')) {
+          return false;
+        }
+        if (priorityFilter === 'MEDIUM' && !(item.analysisStatus === 'SUCCEEDED' && item.reviewPriority === 'MEDIUM')) {
+          return false;
+        }
+        if (priorityFilter === 'LOW' && !(item.analysisStatus === 'SUCCEEDED' && item.reviewPriority === 'LOW')) {
+          return false;
+        }
+        if (priorityFilter === 'NULL_STATUS' && item.analysisStatus === 'SUCCEEDED') {
+          return false;
+        }
+      }
+
+      if (analysisStatusFilter !== 'ALL' && item.analysisStatus !== analysisStatusFilter) {
+        return false;
+      }
+
+      if (mainTab !== 'DONE' && actionStatusFilter !== 'ALL' && item.actionStatus !== actionStatusFilter) {
+        return false;
+      }
+
+      // 시간·시기 탐색 필터 (조회 조건 전용)
+      if (beforeYear !== 'ALL') {
+        const y = getLocalYear(item.createdAt);
+        if (y === null || y >= beforeYear) return false;
+      }
+      if (lateNightOnly && !isLateNightLocal(item.createdAt)) return false;
+
+      // 개인 취향 필터 (사용자가 명시적으로 켰을 때만 적용)
+      if (mainTab === 'COMMENTS' && tasteFilterEnabled) {
+        if (item.tasteTags.length === 0) return false;
+        if (selectedTasteTag !== 'ALL_TASTE' && !item.tasteTags.includes(selectedTasteTag)) {
+          return false;
+        }
+      }
+
+      if (q) {
+        const haystack = [
+          item.content,
+          item.reason || '',
+          item.targetAuthor || '',
+          ...item.categories,
+          ...item.evidence,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+
+      return true;
+    });
+
+    const priorityRank = (item: ActivityItem): number => {
+      if (item.actionStatus === 'USER_MARKED_DONE') return 10;
+      if (item.analysisStatus === 'SUCCEEDED') {
+        const map: Record<Exclude<ReviewPriority, null>, number> = {
+          HIGH: 1,
+          MEDIUM: 2,
+          LOW: 6,
+        };
+        return item.reviewPriority ? map[item.reviewPriority] : 5;
+      }
+      if (item.analysisStatus === 'FAILED') return 3;
+      if (item.analysisStatus === 'UNDETERMINED') return 4;
+      return 7;
+    };
+
+    return [...base].sort((a, b) => {
+      const diff = priorityRank(a) - priorityRank(b);
+      if (diff !== 0) return diff;
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
+  }, [
+    items,
+    mainTab,
+    platformFilter,
+    priorityFilter,
+    analysisStatusFilter,
+    actionStatusFilter,
+    beforeYear,
+    lateNightOnly,
+    tasteFilterEnabled,
+    selectedTasteTag,
+    searchQuery,
+  ]);
+
+  const cleanupQueueItems = useMemo(
+    () => items.filter((i) => i.selectedForCleanup),
+    [items]
+  );
+
+  const resetFilters = () => {
+    setSearchQuery('');
+    setPlatformFilter('ALL');
+    setPriorityFilter('ALL');
+    setAnalysisStatusFilter('ALL');
+    setActionStatusFilter('ALL');
+    setBeforeYear('ALL');
+    setLateNightOnly(false);
+    setTasteFilterEnabled(false);
+    setSelectedTasteTag('ALL_TASTE');
+  };
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
+      {/* 4단계: 실시간 묶음 분석 진행률 배너 */}
+      <AnalysisProgressBanner
+        mode={analysisMode}
+        batches={batches}
+        isAnalyzing={isAnalyzing}
+        wasCancelled={wasCancelled}
+        totalTargetComments={totalTargetComments}
+        completedTargetComments={completedTargetComments}
+        metrics={metrics}
+        onCancelAnalysis={onCancelAnalysis}
+        onRetryFailedBatches={onRetryFailedBatches}
+      />
+
+      {/* 상단 통계 & 정리 진행률 요약 (댓글 분석 통계 / 좋아요 / 진행률 명확 분리) */}
+      <section className="grid gap-4 lg:grid-cols-12">
+        {/* 댓글 검토 우선순위 & 분석 상태 통계 */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs lg:col-span-8">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h1 className="text-base font-bold text-slate-900">
+                댓글 검토 요약 (총 {stats.totalComments}건)
+              </h1>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                분석 성공 {stats.succeededCount} · 판단 보류 {stats.undeterminedCount} · 분석 실패{' '}
+                {stats.failedCount} · 미분석 {stats.notAnalyzedCount} —{' '}
+                <strong className="font-semibold text-slate-700">
+                  좋아요({stats.totalLikes}건) 및 취향 필터는 이 통계에 합산하지 않습니다.
+                </strong>
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={onGoToScope}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              분석 범위 다시 설정
+            </button>
+          </div>
+
+          <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <button
+              type="button"
+              onClick={() => {
+                setMainTab('COMMENTS');
+                setFocusMode(false);
+                setPriorityFilter((p) => (p === 'HIGH' ? 'ALL' : 'HIGH'));
+              }}
+              className={`rounded-xl border p-3 text-left transition ${
+                priorityFilter === 'HIGH' && mainTab === 'COMMENTS'
+                  ? 'border-rose-400 bg-rose-50 ring-2 ring-rose-200'
+                  : 'border-rose-200/80 bg-rose-50/40 hover:bg-rose-50'
+              }`}
+            >
+              <div className="flex items-center gap-1 text-xs font-bold text-rose-700">
+                <ShieldAlert className="h-3.5 w-3.5" />
+                우선 검토
+              </div>
+              <p className="mt-1 text-2xl font-extrabold text-rose-900 tabular-nums">
+                {stats.highCount}
+              </p>
+              <p className="text-[10px] text-rose-700/80">강한 표현·개인정보 후보</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMainTab('COMMENTS');
+                setFocusMode(false);
+                setPriorityFilter((p) => (p === 'MEDIUM' ? 'ALL' : 'MEDIUM'));
+              }}
+              className={`rounded-xl border p-3 text-left transition ${
+                priorityFilter === 'MEDIUM' && mainTab === 'COMMENTS'
+                  ? 'border-amber-400 bg-amber-50 ring-2 ring-amber-200'
+                  : 'border-amber-200/80 bg-amber-50/40 hover:bg-amber-50'
+              }`}
+            >
+              <div className="flex items-center gap-1 text-xs font-bold text-amber-800">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                검토 권장
+              </div>
+              <p className="mt-1 text-2xl font-extrabold text-amber-950 tabular-nums">
+                {stats.mediumCount}
+              </p>
+              <p className="text-[10px] text-amber-800/80">문맥 직접 확인 필요</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMainTab('COMMENTS');
+                setFocusMode(false);
+                setPriorityFilter((p) => (p === 'LOW' ? 'ALL' : 'LOW'));
+              }}
+              className={`rounded-xl border p-3 text-left transition ${
+                priorityFilter === 'LOW' && mainTab === 'COMMENTS'
+                  ? 'border-slate-400 bg-slate-100 ring-2 ring-slate-200'
+                  : 'border-slate-200 bg-slate-50/60 hover:bg-slate-100'
+              }`}
+            >
+              <div className="text-xs font-bold text-slate-700">낮은 우선순위</div>
+              <p className="mt-1 text-2xl font-extrabold text-slate-900 tabular-nums">
+                {stats.lowCount}
+              </p>
+              <p className="text-[10px] text-slate-500">신호 적음 (안전 보장 아님)</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMainTab('COMMENTS');
+                setFocusMode(false);
+                setPriorityFilter((p) => (p === 'NULL_STATUS' ? 'ALL' : 'NULL_STATUS'));
+              }}
+              className={`rounded-xl border p-3 text-left transition ${
+                priorityFilter === 'NULL_STATUS' && mainTab === 'COMMENTS'
+                  ? 'border-violet-400 bg-violet-50 ring-2 ring-violet-200'
+                  : 'border-violet-200/70 bg-violet-50/35 hover:bg-violet-50'
+              }`}
+            >
+              <div className="flex items-center gap-1 text-xs font-bold text-violet-800">
+                <AlertCircle className="h-3.5 w-3.5" />
+                보류·실패·미분석
+              </div>
+              <p className="mt-1 text-2xl font-extrabold text-violet-950 tabular-nums">
+                {stats.undeterminedCount + stats.failedCount + stats.notAnalyzedCount}
+              </p>
+              <p className="text-[10px] text-violet-800/80">
+                보류 {stats.undeterminedCount} · 실패 {stats.failedCount} · 미분석 {stats.notAnalyzedCount}
+              </p>
+            </button>
+          </div>
+        </div>
+
+        {/* 수동 정리 진행률 트래커 (기획서 6장: 분모 명시, 0건 별도 안내) */}
+        <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs lg:col-span-4">
+          <div>
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-900">내 정리 진행률</h2>
+              <span className="text-xs font-bold text-teal-700 tabular-nums">
+                {stats.cleanupTargetCount > 0 ? `${cleanupProgressPercent}%` : '대상 없음'}
+              </span>
+            </div>
+
+            {stats.cleanupTargetCount > 0 ? (
+              <>
+                <p className="mt-1.5 text-2xl font-extrabold text-slate-900 tabular-nums">
+                  {stats.cleanupDoneInTargetsCount}
+                  <span className="ml-1 text-sm font-semibold text-slate-500">
+                    / {stats.cleanupTargetCount}건
+                  </span>
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  정리 완료로 표시한 수 / 정리 대상으로 선택한 수
+                </p>
+                <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    className="h-full rounded-full bg-teal-600 transition-all duration-300"
+                    style={{ width: `${cleanupProgressPercent}%` }}
+                  />
+                </div>
+              </>
+            ) : (
+              <div className="mt-2 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+                현재 정리 대상으로 선택된 항목이 0건입니다. 각 카드의 <strong>‘정리 대상’</strong> 체크박스로 대상을 선택할 수 있습니다.
+              </div>
+            )}
+          </div>
+
+          <div className="mt-4 space-y-2">
+            <button
+              type="button"
+              onClick={() => setFocusMode((v) => !v)}
+              className={`flex w-full items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-bold transition ${
+                focusMode
+                  ? 'border border-teal-300 bg-teal-50 text-teal-900 hover:bg-teal-100'
+                  : 'bg-teal-600 text-white shadow-xs hover:bg-teal-700'
+              }`}
+            >
+              <ListChecks className="h-4 w-4" />
+              {focusMode
+                ? '전체 카드 목록으로 보기'
+                : `연속 정리 체크리스트 모드 (${stats.cleanupTargetCount}건)`}
+            </button>
+            <p className="text-center text-[10px] text-slate-400">
+              ‘정리 완료’는 사용자가 직접 처리했다고 기록한 상태입니다.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* 연속 정리 모드 vs 일반 대시보드 */}
+      {focusMode ? (
+        <FocusCleanupMode
+          queueItems={cleanupQueueItems}
+          onUpdateActionStatus={onUpdateActionStatus}
+          onMarkOriginalOpened={onMarkOriginalOpened}
+          onToggleSourceUnavailable={onToggleSourceUnavailable}
+          onExitFocusMode={() => setFocusMode(false)}
+        />
+      ) : (
+        <>
+          {/* 메인 탭: 댓글 검토 / 좋아요 정리(분석 대상 아님) / 완료 항목 모아보기 */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setMainTab('COMMENTS')}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
+                  mainTab === 'COMMENTS'
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <MessageSquareText className="h-4 w-4" />
+                댓글 검토
+                <span className="rounded-full bg-white/20 px-1.5 py-0.5 text-[11px] tabular-nums">
+                  {stats.totalComments}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setMainTab('LIKES')}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
+                  mainTab === 'LIKES'
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <Heart className="h-4 w-4 text-rose-500" />
+                좋아요 정리
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[11px] tabular-nums ${
+                    mainTab === 'LIKES' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {stats.totalLikes}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setMainTab('DONE')}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
+                  mainTab === 'DONE'
+                    ? 'bg-teal-700 text-white shadow-xs'
+                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                정리 완료 표시 목록
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[11px] tabular-nums ${
+                    mainTab === 'DONE' ? 'bg-white/20 text-white' : 'bg-teal-50 text-teal-800'
+                  }`}
+                >
+                  {stats.allMarkedDoneCount}
+                </span>
+              </button>
+            </div>
+
+            <span className="text-xs text-slate-500 tabular-nums">
+              현재 표시 중: <strong className="text-slate-900">{filteredItems.length}건</strong> · 시간대:{' '}
+              {userTimeZone}
+            </span>
+          </div>
+
+          {/* 좋아요 탭 안내 배너 (기획서 5장) */}
+          {mainTab === 'LIKES' && (
+            <div className="flex items-start gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs leading-relaxed text-slate-700">
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" />
+              <div>
+                <p className="font-bold text-slate-900">
+                  좋아요 목록 안내 (기본 상태: 분석 대상 아님)
+                </p>
+                <p className="mt-0.5">
+                  좋아요를 눌렀다는 사실만으로 성향·의도·유해성을 판단하지 않으며, 댓글 위험도 통계에 포함하지 않습니다.
+                  원본으로 이동해 직접 좋아요를 취소하거나, 원하는 항목만 <strong>‘선택적 메타데이터 확인’</strong>을 눌러 공개 제목·설명 범위의 참고 정보를 확인할 수 있습니다.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* 필터 & 탐색 패널 */}
+          <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+            <div className="grid gap-3 md:grid-cols-12">
+              {/* 검색어 */}
+              <div className="relative md:col-span-4">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="댓글 내용, 이유, 계정명, 분류 검색…"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-500 focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              {/* 플랫폼 */}
+              <div className="md:col-span-2">
+                <select
+                  aria-label="플랫폼 필터"
+                  value={platformFilter}
+                  onChange={(e) => setPlatformFilter(e.target.value as 'ALL' | Platform)}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-teal-500 focus:outline-none"
+                >
+                  <option value="ALL">모든 플랫폼</option>
+                  <option value="YOUTUBE">YouTube</option>
+                  <option value="INSTAGRAM">Instagram</option>
+                </select>
+              </div>
+
+              {/* 분석 상태 */}
+              <div className="md:col-span-3">
+                <select
+                  aria-label="분석 상태 필터"
+                  value={analysisStatusFilter}
+                  onChange={(e) =>
+                    setAnalysisStatusFilter(e.target.value as 'ALL' | AnalysisStatus)
+                  }
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-teal-500 focus:outline-none"
+                >
+                  <option value="ALL">모든 분석 상태</option>
+                  <option value="SUCCEEDED">분석 성공 (SUCCEEDED)</option>
+                  <option value="UNDETERMINED">판단 보류 (UNDETERMINED)</option>
+                  <option value="FAILED">분석 실패 (FAILED)</option>
+                  <option value="NOT_REQUESTED">미분석 / 대상 아님</option>
+                  <option value="UNAVAILABLE">분석 불가 (UNAVAILABLE)</option>
+                </select>
+              </div>
+
+              {/* 정리 상태 */}
+              <div className="md:col-span-3">
+                <select
+                  aria-label="정리 상태 필터"
+                  value={actionStatusFilter}
+                  disabled={mainTab === 'DONE'}
+                  onChange={(e) =>
+                    setActionStatusFilter(e.target.value as 'ALL' | ActionStatus)
+                  }
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-teal-500 focus:outline-none disabled:bg-slate-100"
+                >
+                  <option value="ALL">모든 정리 상태</option>
+                  <option value="UNREVIEWED">미검토 (UNREVIEWED)</option>
+                  <option value="LATER">나중에 검토 (LATER)</option>
+                  <option value="NO_ACTION">문제없음 (NO_ACTION)</option>
+                  <option value="USER_MARKED_DONE">정리 완료 표시 (DONE)</option>
+                </select>
+              </div>
+            </div>
+
+            {/* 2행: 시간·시기 탐색(조회 전용) & 개인 취향 필터(선택 토글) */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+              {/* 시간·시기 탐색 */}
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="inline-flex items-center gap-1 font-semibold text-slate-600">
+                  <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                  시기·시간 탐색 (조회용):
+                </span>
+                <select
+                  aria-label="작성 연도 이전 필터"
+                  value={beforeYear}
+                  onChange={(e) =>
+                    setBeforeYear(e.target.value === 'ALL' ? 'ALL' : Number(e.target.value))
+                  }
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700"
+                >
+                  <option value="ALL">전체 기간</option>
+                  <option value={2025}>2025년 이전</option>
+                  <option value={2024}>2024년 이전</option>
+                  <option value={2023}>2023년 이전</option>
+                  <option value={2022}>2022년 이전</option>
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => setLateNightOnly((v) => !v)}
+                  title="조회 편의용 시간대 필터입니다. 새벽 작성이라는 이유로 위험도를 높이지 않습니다."
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                    lateNightOnly
+                      ? 'border-indigo-400 bg-indigo-50 text-indigo-800'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <Moon className="h-3.5 w-3.5" />
+                  새벽 02~05시 작성만
+                </button>
+              </div>
+
+              {/* 개인 취향 필터 (유해 표현과 별도 영역, 기본 OFF) */}
+              <div className="flex flex-wrap items-center gap-2">
+                {mainTab === 'COMMENTS' && (
+                  <button
+                    type="button"
+                    onClick={() => setTasteFilterEnabled((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                      tasteFilterEnabled
+                        ? 'border-purple-400 bg-purple-50 text-purple-800'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-purple-600" />
+                    개인 취향 필터 {tasteFilterEnabled ? 'ON' : 'OFF'} ({stats.tasteTaggedCount})
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  필터 초기화
+                </button>
+              </div>
+            </div>
+
+            {/* 개인 취향 필터 세부 바 (사용자가 직접 켰을 때만 노출) */}
+            {mainTab === 'COMMENTS' && tasteFilterEnabled && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-200 bg-purple-50/60 px-3.5 py-2.5 text-xs text-purple-950">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-bold text-purple-800">개인 취향 필터 (유해 통계 분리):</span>
+                  {(
+                    [
+                      ['ALL_TASTE', '취향 항목 전체'],
+                      ['EMOTIONAL', '감성글'],
+                      ['FANGIRLING', '주접 표현'],
+                      ['DATED_SLANG', '오래된 유행어'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setSelectedTasteTag(val)}
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                        selectedTasteTag === val
+                          ? 'bg-purple-700 text-white'
+                          : 'bg-white text-purple-800 ring-1 ring-purple-200 hover:bg-purple-100'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <span className="text-[11px] text-purple-800/80">
+                  취향 필터는 유해 표현 검토 기준이 아니며 통계에 합산되지 않습니다.
+                </span>
+              </div>
+            )}
+          </section>
+
+          {/* 결과 카드 리스트 */}
+          {filteredItems.length === 0 ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center">
+              <Filter className="mx-auto h-9 w-9 text-slate-300" />
+              <h3 className="mt-3 text-sm font-bold text-slate-900">
+                조건에 맞는 활동 항목이 없습니다
+              </h3>
+              <p className="mt-1 text-xs text-slate-500">
+                {mainTab === 'DONE'
+                  ? '아직 ‘정리 완료로 표시’한 항목이 없습니다. 원본에서 정리한 뒤 완료를 체크해 보세요.'
+                  : '검색어나 필터 조건을 변경하거나 초기화해 보세요.'}
+              </p>
+              {mainTab !== 'DONE' && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  모든 필터 초기화
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3.5">
+              {filteredItems.map((item) => (
+                <ActivityCard
+                  key={item.id}
+                  item={item}
+                  showTasteInfo={tasteFilterEnabled}
+                  onUpdateActionStatus={onUpdateActionStatus}
+                  onToggleSelectedForCleanup={onToggleSelectedForCleanup}
+                  onMarkOriginalOpened={onMarkOriginalOpened}
+                  onToggleSourceUnavailable={onToggleSourceUnavailable}
+                  onRequestOptionalLikeAnalysis={onRequestOptionalLikeAnalysis}
+                />
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,492 @@
+import { useCallback, useRef, useState } from 'react';
+import type {
+  ActionStatus,
+  ActivityItem,
+  AnalysisMode,
+  AppStep,
+  BatchProgress,
+  SessionMetrics,
+} from './types/activity';
+import { parseExportFiles } from './utils/fileParser';
+import { buildDemoDataset } from './data/demoDataset';
+import {
+  analyzeBatch,
+  analyzeOptionalLikeItem,
+  mergeAnalysisResult,
+} from './services/analyzerService';
+import { Header } from './components/Header';
+import { LandingUploadStep } from './components/LandingUploadStep';
+import { ScopeConfirmStep } from './components/ScopeConfirmStep';
+import { DashboardStep } from './components/DashboardStep';
+import { ExportGuideModal } from './components/ExportGuideModal';
+import { ClearSessionModal } from './components/ClearSessionModal';
+import { TransparencyDrawer } from './components/TransparencyDrawer';
+
+const INITIAL_METRICS: SessionMetrics = {
+  parseDurationMs: 0,
+  firstResultDurationMs: null,
+  totalAnalysisDurationMs: null,
+  loadedFileNames: [],
+  isDemoData: false,
+};
+
+function chunkIds(ids: string[], size: number): string[][] {
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += size) {
+    chunks.push(ids.slice(i, i + size));
+  }
+  return chunks;
+}
+
+export function App() {
+  // 기획서 8-1 #5: 모든 분석 결과와 정리 상태는 브라우저 현재 세션 메모리에만 유지합니다.
+  const [step, setStep] = useState<AppStep>('UPLOAD');
+  const [items, setItems] = useState<ActivityItem[]>([]);
+  const [metrics, setMetrics] = useState<SessionMetrics>(INITIAL_METRICS);
+
+  const [isParsing, setIsParsing] = useState(false);
+  const [parseWarnings, setParseWarnings] = useState<string[]>([]);
+
+  const [analysisMode, setAnalysisMode] = useState<AnalysisMode>('PROTOTYPE_AI');
+  const [batches, setBatches] = useState<BatchProgress[]>([]);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [wasCancelled, setWasCancelled] = useState(false);
+  const [totalTargetComments, setTotalTargetComments] = useState(0);
+  const [completedTargetComments, setCompletedTargetComments] = useState(0);
+
+  // 모달 & 드로어
+  const [exportGuideOpen, setExportGuideOpen] = useState(false);
+  const [transparencyOpen, setTransparencyOpen] = useState(false);
+  const [clearModalOpen, setClearModalOpen] = useState(false);
+
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const itemsRef = useRef<ActivityItem[]>(items);
+  itemsRef.current = items;
+
+  const handleFilesSelected = async (files: File[]) => {
+    setIsParsing(true);
+    setParseWarnings([]);
+    try {
+      const result = await parseExportFiles(files);
+      setParseWarnings(result.warnings);
+      if (result.items.length === 0) {
+        if (result.warnings.length === 0) {
+          setParseWarnings([
+            '파일에서 댓글이나 좋아요 항목을 찾지 못했습니다. 플랫폼 내보내기 파일인지 확인하거나 시연용 샘플로 먼저 체험해 보세요.',
+          ]);
+        }
+        return;
+      }
+
+      setItems(result.items);
+      setBatches([]);
+      setWasCancelled(false);
+      setTotalTargetComments(0);
+      setCompletedTargetComments(0);
+      setMetrics({
+        parseDurationMs: result.parseDurationMs,
+        firstResultDurationMs: null,
+        totalAnalysisDurationMs: null,
+        loadedFileNames: result.fileNames,
+        isDemoData: false,
+      });
+      setStep('SCOPE');
+    } finally {
+      setIsParsing(false);
+    }
+  };
+
+  const handleLoadDemo = (demoMode: 'compact' | 'scale') => {
+    setParseWarnings([]);
+    const demo = buildDemoDataset(demoMode);
+    setItems(demo.items);
+    setBatches([]);
+    setWasCancelled(false);
+    setTotalTargetComments(0);
+    setCompletedTargetComments(0);
+    setMetrics({
+      parseDurationMs: demo.parseDurationMs,
+      firstResultDurationMs: null,
+      totalAnalysisDurationMs: null,
+      loadedFileNames: demo.fileNames,
+      isDemoData: true,
+    });
+    setStep('SCOPE');
+  };
+
+  /**
+   * 제한된 병렬 처리(최대 동시 2개 묶음)로 댓글 분석 실행
+   * 완료된 묶음부터 즉시 결과 화면에 누적 반영합니다.
+   */
+  const executeBatches = useCallback(
+    async (
+      targetBatches: BatchProgress[],
+      mode: AnalysisMode,
+      failBatchIndex: number | null,
+      resetMetricsTiming: boolean
+    ) => {
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      setIsAnalyzing(true);
+      setWasCancelled(false);
+
+      const analysisStart = performance.now();
+      let firstResultRecorded = !resetMetricsTiming;
+
+      const batchQueue = [...targetBatches];
+      const concurrency = 2;
+
+      const runWorker = async () => {
+        while (batchQueue.length > 0) {
+          if (controller.signal.aborted) break;
+          const currentBatch = batchQueue.shift();
+          if (!currentBatch) break;
+
+          const idSet = new Set(currentBatch.itemIds);
+
+          setBatches((prev) =>
+            prev.map((b) =>
+              b.batchIndex === currentBatch.batchIndex
+                ? { ...b, status: 'RUNNING', errorMessage: undefined }
+                : b
+            )
+          );
+          setItems((prev) =>
+            prev.map((item) =>
+              idSet.has(item.id)
+                ? { ...item, analysisStatus: 'ANALYZING', statusDetail: null }
+                : item
+            )
+          );
+
+          const batchStart = performance.now();
+          const batchItems = itemsRef.current.filter((i) => idSet.has(i.id));
+
+          try {
+            const response = await analyzeBatch({
+              items: batchItems,
+              mode,
+              signal: controller.signal,
+              simulateFailure:
+                failBatchIndex !== null && currentBatch.batchIndex === failBatchIndex,
+            });
+
+            if (controller.signal.aborted) break;
+
+            const resultMap = new Map(response.results.map((r) => [r.id, r]));
+            const durationMs = performance.now() - batchStart;
+
+            if (!firstResultRecorded) {
+              firstResultRecorded = true;
+              const firstDuration = performance.now() - analysisStart;
+              setMetrics((prev) => ({
+                ...prev,
+                firstResultDurationMs: firstDuration,
+              }));
+            }
+
+            setItems((prev) =>
+              prev.map((item) => {
+                const res = resultMap.get(item.id);
+                return res ? mergeAnalysisResult(item, res) : item;
+              })
+            );
+
+            setBatches((prev) =>
+              prev.map((b) =>
+                b.batchIndex === currentBatch.batchIndex
+                  ? { ...b, status: 'COMPLETED', durationMs }
+                  : b
+              )
+            );
+            setCompletedTargetComments((prev) => prev + currentBatch.itemIds.length);
+          } catch (err) {
+            if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+              setBatches((prev) =>
+                prev.map((b) =>
+                  b.batchIndex === currentBatch.batchIndex || b.status === 'QUEUED'
+                    ? { ...b, status: 'CANCELLED' }
+                    : b
+                )
+              );
+              setItems((prev) =>
+                prev.map((item) =>
+                  item.analysisStatus === 'ANALYZING' || item.analysisStatus === 'PENDING'
+                    ? {
+                        ...item,
+                        analysisStatus: 'NOT_REQUESTED',
+                        analysisScope: '분석 중단됨 (미분석)',
+                      }
+                    : item
+                )
+              );
+              break;
+            }
+
+            const errMsg =
+              err instanceof Error ? err.message : '알 수 없는 분석 오류가 발생했습니다.';
+            setBatches((prev) =>
+              prev.map((b) =>
+                b.batchIndex === currentBatch.batchIndex
+                  ? { ...b, status: 'FAILED', errorMessage: errMsg }
+                  : b
+              )
+            );
+            // 실패 항목은 절대 LOW로 대체하지 않고 FAILED 상태로 명시 (기획서 4-3, 11-3)
+            setItems((prev) =>
+              prev.map((item) =>
+                idSet.has(item.id)
+                  ? {
+                      ...item,
+                      analysisStatus: 'FAILED',
+                      reviewPriority: null,
+                      reason: null,
+                      analysisScope: '분석 호출 실패 (재시도 가능)',
+                      statusDetail: errMsg,
+                    }
+                  : item
+              )
+            );
+          }
+        }
+      };
+
+      await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
+
+      const totalElapsed = performance.now() - analysisStart;
+      setMetrics((prev) => ({
+        ...prev,
+        totalAnalysisDurationMs: resetMetricsTiming
+          ? totalElapsed
+          : (prev.totalAnalysisDurationMs ?? 0) + totalElapsed,
+      }));
+      setIsAnalyzing(false);
+    },
+    []
+  );
+
+  const handleStartAnalysis = ({
+    selectedCommentIds,
+    mode,
+    simulateOneBatchFailure,
+  }: {
+    selectedCommentIds: string[];
+    mode: AnalysisMode;
+    simulateOneBatchFailure: boolean;
+  }) => {
+    setAnalysisMode(mode);
+    const selectedSet = new Set(selectedCommentIds);
+
+    // 선택되지 않은 댓글은 NOT_REQUESTED로 명시하고, 선택된 댓글은 PENDING으로 준비
+    setItems((prev) =>
+      prev.map((item) => {
+        if (item.type !== 'COMMENT') return item;
+        if (selectedSet.has(item.id)) {
+          return {
+            ...item,
+            analysisStatus: 'PENDING',
+            reviewPriority: null,
+            statusDetail: null,
+          };
+        }
+        return {
+          ...item,
+          analysisStatus: 'NOT_REQUESTED',
+          reviewPriority: null,
+          analysisScope: '분석 범위에서 제외됨 (미분석)',
+        };
+      })
+    );
+
+    const batchSize = selectedCommentIds.length <= 30 ? 5 : 10;
+    const chunks = chunkIds(selectedCommentIds, batchSize);
+    const initialBatches: BatchProgress[] = chunks.map((chunk, idx) => ({
+      batchIndex: idx,
+      itemIds: chunk,
+      status: 'QUEUED',
+    }));
+
+    setBatches(initialBatches);
+    setTotalTargetComments(selectedCommentIds.length);
+    setCompletedTargetComments(0);
+    setMetrics((prev) => ({
+      ...prev,
+      firstResultDurationMs: null,
+      totalAnalysisDurationMs: null,
+    }));
+    setStep('DASHBOARD');
+
+    const failIdx =
+      simulateOneBatchFailure && initialBatches.length >= 2 ? 1 : simulateOneBatchFailure ? 0 : null;
+    void executeBatches(initialBatches, mode, failIdx, true);
+  };
+
+  const handleCancelAnalysis = () => {
+    setWasCancelled(true);
+    abortControllerRef.current?.abort();
+  };
+
+  const handleRetryFailedBatches = () => {
+    const failed = batches.filter((b) => b.status === 'FAILED');
+    if (failed.length === 0) return;
+    void executeBatches(failed, analysisMode, null, false);
+  };
+
+  const handleUpdateActionStatus = (id: string, status: ActionStatus) => {
+    setItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        // 정리 완료로 표시하면 진행률 분모(정리 대상)에도 자연스럽게 포함
+        const selectedForCleanup =
+          status === 'USER_MARKED_DONE' ? true : item.selectedForCleanup;
+        // 최초 AI 분석 결과는 덮어쓰지 않고 그대로 보존합니다 (기획서 4-4)
+        return { ...item, actionStatus: status, selectedForCleanup };
+      })
+    );
+  };
+
+  const handleToggleSelectedForCleanup = (id: string) => {
+    setItems((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, selectedForCleanup: !item.selectedForCleanup } : item
+      )
+    );
+  };
+
+  const handleMarkOriginalOpened = (id: string) => {
+    // 기획서 6장: 원본을 연 동작만으로 완료 처리하지 않습니다.
+    setItems((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, lastOpenedOriginalAt: new Date().toISOString() } : item
+      )
+    );
+  };
+
+  const handleToggleSourceUnavailable = (id: string) => {
+    setItems((prev) =>
+      prev.map((item) =>
+        item.id === id
+          ? { ...item, sourceUnavailableNote: !item.sourceUnavailableNote }
+          : item
+      )
+    );
+  };
+
+  const handleRequestOptionalLikeAnalysis = async (id: string) => {
+    const target = itemsRef.current.find((i) => i.id === id);
+    if (!target) return;
+    const updated = await analyzeOptionalLikeItem(target);
+    setItems((prev) => prev.map((item) => (item.id === id ? updated : item)));
+  };
+
+  const handleConfirmClearSession = () => {
+    abortControllerRef.current?.abort();
+    setItems([]);
+    setBatches([]);
+    setMetrics(INITIAL_METRICS);
+    setParseWarnings([]);
+    setIsAnalyzing(false);
+    setWasCancelled(false);
+    setTotalTargetComments(0);
+    setCompletedTargetComments(0);
+    setClearModalOpen(false);
+    setStep('UPLOAD');
+  };
+
+  return (
+    <div className="flex min-h-screen flex-col bg-slate-50">
+      <Header
+        currentStep={step}
+        hasData={items.length > 0}
+        isAnalyzing={isAnalyzing}
+        onStepNavigate={(nextStep) => setStep(nextStep)}
+        onOpenExportGuide={() => setExportGuideOpen(true)}
+        onOpenTransparency={() => setTransparencyOpen(true)}
+        onRequestClearSession={() => setClearModalOpen(true)}
+      />
+
+      <main className="flex-1">
+        {step === 'UPLOAD' && (
+          <LandingUploadStep
+            isParsing={isParsing}
+            parseWarnings={parseWarnings}
+            onFilesSelected={handleFilesSelected}
+            onLoadDemo={handleLoadDemo}
+            onOpenExportGuide={() => setExportGuideOpen(true)}
+            onOpenTransparency={() => setTransparencyOpen(true)}
+          />
+        )}
+
+        {step === 'SCOPE' && (
+          <ScopeConfirmStep
+            items={items}
+            metrics={metrics}
+            onBackToUpload={() => setStep('UPLOAD')}
+            onStartAnalysis={handleStartAnalysis}
+            onSkipToDashboard={() => {
+              setItems((prev) =>
+                prev.map((i) =>
+                  i.type === 'COMMENT' && i.analysisStatus === 'PENDING'
+                    ? { ...i, analysisStatus: 'NOT_REQUESTED', analysisScope: '미분석 (목록만 조회)' }
+                    : i
+                )
+              );
+              setStep('DASHBOARD');
+            }}
+          />
+        )}
+
+        {step === 'DASHBOARD' && (
+          <DashboardStep
+            items={items}
+            analysisMode={analysisMode}
+            batches={batches}
+            isAnalyzing={isAnalyzing}
+            wasCancelled={wasCancelled}
+            totalTargetComments={totalTargetComments}
+            completedTargetComments={completedTargetComments}
+            metrics={metrics}
+            onCancelAnalysis={handleCancelAnalysis}
+            onRetryFailedBatches={handleRetryFailedBatches}
+            onUpdateActionStatus={handleUpdateActionStatus}
+            onToggleSelectedForCleanup={handleToggleSelectedForCleanup}
+            onMarkOriginalOpened={handleMarkOriginalOpened}
+            onToggleSourceUnavailable={handleToggleSourceUnavailable}
+            onRequestOptionalLikeAnalysis={handleRequestOptionalLikeAnalysis}
+            onGoToScope={() => setStep('SCOPE')}
+          />
+        )}
+      </main>
+
+      <footer className="mt-12 border-t border-slate-200 bg-white/70 py-5 text-center text-[11px] text-slate-500">
+        <div className="mx-auto max-w-6xl px-4">
+          <p>
+            <strong>Re:Clean</strong> — AI는 과거 활동 검토를 보조하며, 삭제와 좋아요 취소는 사용자가 원본 플랫폼에서 직접 결정하고 실행합니다.
+          </p>
+          <p className="mt-1 text-slate-400">
+            검토 우선순위는 피해 발생 확률이나 법적 판단·안전 보장이 아니며, 모든 데이터는 현재 브라우저 세션 메모리에만 유지됩니다.
+          </p>
+        </div>
+      </footer>
+
+      <ExportGuideModal
+        open={exportGuideOpen}
+        onClose={() => setExportGuideOpen(false)}
+      />
+      <TransparencyDrawer
+        open={transparencyOpen}
+        onClose={() => setTransparencyOpen(false)}
+      />
+      <ClearSessionModal
+        open={clearModalOpen}
+        isAnalyzing={isAnalyzing}
+        onCancel={() => setClearModalOpen(false)}
+        onConfirm={handleConfirmClearSession}
+      />
+    </div>
+  );
+}
+
+export default App;
