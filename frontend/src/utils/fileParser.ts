@@ -13,7 +13,7 @@ function decodeMetaMojibake(input: string): string {
   // 이미 한글이 정상 포함돼 있다면 변환하지 않음
   if (/[가-힣]/.test(input)) return input;
   // Latin-1 상위 바이트(\u00c0-\u00ff) 패턴이 있을 때만 디코딩 시도
-  if (!/[\u00c0-\u00ff]{2,}/.test(input)) return input;
+  if (!/[\u00c0-\u00ff][\u0080-\u00bf]/.test(input)) return input;
   try {
     const bytes = new Uint8Array(input.length);
     for (let i = 0; i < input.length; i++) {
@@ -141,72 +141,101 @@ function parseCsvRows(text: string): string[][] {
   return rows.filter((row) => row.some((cell) => cell.trim() !== ''));
 }
 
+/** Meta 내보내기는 댓글 한 건이 객체 또는 배열/감싼 배열로 저장될 수 있음. */
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function instagramCommentEntries(data: unknown, fileName: string): unknown[] | null {
+  if (isJsonObject(data)) {
+    // 두 종류의 댓글이 함께 있더라도 하나만 고르지 않고 모두 모은다.
+    const wrapped: unknown[] = [];
+    let hasWrapper = false;
+    for (const key of ['comments_media_comments', 'comments_reels_comments']) {
+      if (Array.isArray(data[key])) {
+        hasWrapper = true;
+        wrapped.push(...data[key]);
+      }
+    }
+    if (hasWrapper) return wrapped;
+  }
+
+  // 공개된 post_comments_1.json 등은 최상위가 객체 배열인 사례가 있다.
+  const baseName = fileName.split(/[\/>]/).pop()?.trim().toLowerCase() || '';
+  const namedCommentFile = /^(post_comments(?:_\d+)?|reels_comments)(?:\(\d+\))*\.json$/.test(baseName);
+  const hasCommentField = (entry: unknown): boolean => {
+    if (!isJsonObject(entry) || !isJsonObject(entry.string_map_data)) return false;
+    return ['Comment', '댓글', 'Text'].some((key) =>
+      isJsonObject((entry.string_map_data as Record<string, unknown>)[key])
+    );
+  };
+
+  if (Array.isArray(data) && (namedCommentFile || data.some(hasCommentField))) return data;
+  if (isJsonObject(data) && (
+    hasCommentField(data) ||
+    (namedCommentFile && (isJsonObject(data.string_map_data) || Array.isArray(data.string_list_data)))
+  )) return [data];
+  return null; // 좋아요나 시연용 공통 JSON 배열은 기존 파서로 넘김
+}
+
+/** 작성자 프로필 URL을 원본 게시물 링크인 것처럼 보여주지 않는다. */
+function instagramMediaUrl(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    if (!['instagram.com', 'www.instagram.com'].includes(url.hostname.toLowerCase())) return null;
+    if (!/^\/(?:p|reel|tv)\//.test(url.pathname)) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
 function parseJsonContent(rawText: string, fileName: string, idPrefix: string): ActivityItem[] {
   const data = JSON.parse(rawText);
   const items: ActivityItem[] = [];
   const lowerName = fileName.toLowerCase();
 
-  // 1) Instagram comments (comments_media_comments / array of string_map_data)
-  const igCommentsArray = Array.isArray(data)
-    ? data
-    : Array.isArray(data?.comments_media_comments)
-      ? data.comments_media_comments
-      : Array.isArray(data?.comments_reels_comments)
-        ? data.comments_reels_comments
-        : null;
+  // 1) Instagram 댓글: 단일 객체, 객체 배열, 게시물/릴스 키로 감싼 배열
+  const igCommentsArray = instagramCommentEntries(data, fileName);
+  if (igCommentsArray !== null) {
+    igCommentsArray.forEach((rawEntry, idx) => {
+      if (!isJsonObject(rawEntry)) return;
+      const map = isJsonObject(rawEntry.string_map_data) ? rawEntry.string_map_data : {};
+      const getField = (...keys: string[]): Record<string, unknown> | null => {
+        for (const key of keys) if (isJsonObject(map[key])) return map[key] as Record<string, unknown>;
+        return null;
+      };
+      const comment = getField('Comment', '댓글', 'Text');
+      const ownerField = getField('Media Owner', '미디어 소유자', 'Author');
+      const time = getField('Time', '시간');
+      const listData = Array.isArray(rawEntry.string_list_data)
+        ? rawEntry.string_list_data.filter(isJsonObject)
+        : [];
+      const firstListText = listData.find((field) => typeof field.value === 'string' && field.value.trim());
+      const content = typeof comment?.value === 'string' ? comment.value
+        : typeof firstListText?.value === 'string' ? firstListText.value : '';
+      if (!content.trim()) return; // 댓글 원문이 없는 기록을 댓글로 꾸미지 않음
 
-  if (
-    igCommentsArray &&
-    igCommentsArray.length > 0 &&
-    (igCommentsArray[0]?.string_map_data || igCommentsArray[0]?.string_list_data)
-  ) {
-    const isLikelyLike = lowerName.includes('like');
-    igCommentsArray.forEach((entry: Record<string, unknown>, idx: number) => {
-      const mapData = entry.string_map_data as Record<string, { value?: string; timestamp?: number; href?: string }> | undefined;
-      const listData = entry.string_list_data as Array<{ value?: string; timestamp?: number; href?: string }> | undefined;
+      const owner = typeof ownerField?.value === 'string' ? ownerField.value : undefined;
+      const href = instagramMediaUrl(comment?.href) || instagramMediaUrl(rawEntry.href)
+        || instagramMediaUrl(firstListText?.href);
+      const timestamp = time?.timestamp ?? comment?.timestamp ?? firstListText?.timestamp;
 
-      if (mapData) {
-        const commentField = mapData['Comment'] || mapData['댓글'] || mapData['Text'];
-        const ownerField = mapData['Media Owner'] || mapData['미디어 소유자'] || mapData['Author'];
-        const timeField = mapData['Time'] || mapData['시간'] || commentField;
-        const textVal = commentField?.value || (entry.title as string) || '';
-        const href = commentField?.href || (entry.href as string) || null;
-        const owner = ownerField?.value;
-
-        items.push(
-          createBaseItem({
-            id: `${idPrefix}-ig-c-${idx + 1}`,
-            platform: 'INSTAGRAM',
-            type: isLikelyLike ? 'LIKE' : 'COMMENT',
-            content: textVal,
-            createdAt: normalizeTimestamp(timeField?.timestamp ?? commentField?.timestamp),
-            originalUrl: href || (owner ? `https://www.instagram.com/${owner.replace(/^@/, '')}/` : null),
-            linkTargetType: href ? 'POST_OR_VIDEO' : owner ? 'POST_OR_VIDEO' : 'NONE',
-            targetAuthor: owner,
-            sourceFileName: fileName,
-          })
-        );
-      } else if (listData && listData.length > 0) {
-        const first = listData[0];
-        const title = typeof entry.title === 'string' ? entry.title : '';
-        items.push(
-          createBaseItem({
-            id: `${idPrefix}-ig-l-${idx + 1}`,
-            platform: 'INSTAGRAM',
-            type: isLikelyLike ? 'LIKE' : 'COMMENT',
-            content: isLikelyLike
-              ? title
-                ? `@${title}의 게시물에 좋아요`
-                : first.value || '좋아요 표시한 게시물'
-              : first.value || title,
-            createdAt: normalizeTimestamp(first.timestamp),
-            originalUrl: first.href || null,
-            linkTargetType: first.href ? 'POST_OR_VIDEO' : 'NONE',
-            targetAuthor: title || undefined,
-            sourceFileName: fileName,
-          })
-        );
-      }
+      items.push(createBaseItem({
+        id: `${idPrefix}-ig-c-${idx + 1}`,
+        platform: 'INSTAGRAM',
+        type: 'COMMENT',
+        content,
+        createdAt: normalizeTimestamp(timestamp),
+        originalUrl: href, // 없으면 null로 유지: 화면에서 프로필/활동 페이지 안내
+        linkTargetType: href
+          ? /[?&]comment_id=/.test(href) ? 'COMMENT' : 'POST_OR_VIDEO'
+          : 'NONE',
+        targetAuthor: owner,
+        sourceFileName: fileName,
+      }));
     });
     return items;
   }
@@ -282,6 +311,32 @@ function parseJsonContent(rawText: string, fileName: string, idPrefix: string): 
   return items;
 }
 
+/**
+ * YouTube Takeout 댓글 텍스트는 단일 객체 또는 쉼표로 연결된 JSON 조각일 수 있다.
+ * 예: {"text":"첫 부분"},{"text":"두 번째 부분","mention":{...}}
+ * text 필드만 원래 순서대로 이어서 한 댓글로 복구한다.
+ */
+function extractYouTubeCommentText(raw: string): string {
+  const content = raw.trim();
+  if (!content.startsWith('{') && !content.startsWith('[')) return content;
+
+  try {
+    const parsed: unknown = JSON.parse(
+      content.startsWith('[') ? content : `[${content}]`
+    );
+    if (!Array.isArray(parsed) || parsed.length === 0) return content;
+    if (!parsed.every((part) =>
+      typeof part === 'object' && part !== null &&
+      typeof (part as { text?: unknown }).text === 'string'
+    )) return content;
+
+    return parsed.map((part) => (part as { text: string }).text).join('');
+  } catch {
+    // 일반 텍스트나 모르는 JSON 형식은 원본 그대로 유지
+    return content;
+  }
+}
+
 function parseCsvContent(rawText: string, fileName: string, idPrefix: string): ActivityItem[] {
   const rows = parseCsvRows(rawText);
   if (rows.length < 2) return [];
@@ -289,14 +344,22 @@ function parseCsvContent(rawText: string, fileName: string, idPrefix: string): A
   const headers = rows[0].map((h) => h.trim().toLowerCase());
   const lowerName = fileName.toLowerCase();
 
-  const findCol = (...candidates: string[]): number =>
-    headers.findIndex((h) => candidates.some((c) => h.includes(c)));
+  // 먼저 정확한 열 이름을 우선 탐색해 Comment ID를 Comment Text로 오인하지 않게 한다.
+  const normalizeHeader = (value: string): string => value.replace(/[\s_-]/g, '').toLowerCase();
+  const findCol = (...candidates: string[]): number => {
+    for (const candidate of candidates) {
+      const index = headers.findIndex((header) => normalizeHeader(header) === normalizeHeader(candidate));
+      if (index >= 0) return index;
+    }
+    return -1;
+  };
 
-  const commentIdCol = findCol('comment id', '댓글 id', '댓글id');
-  const videoIdCol = findCol('video id', '동영상 id', '동영상id', 'video_id');
-  const textCol = findCol('comment text', 'text', '댓글 내용', 'content', 'title', '제목', 'comment');
-  const dateCol = findCol('timestamp', 'time', 'date', '작성', '추가된 시간', 'created');
-  const urlCol = findCol('url', 'link', '링크');
+  const commentIdCol = findCol('댓글 ID', 'Comment ID', 'comment_id');
+  const videoIdCol = findCol('동영상 ID', 'Video ID', 'video_id');
+  const postIdCol = findCol('게시물 ID', 'Post ID', 'post_id');
+  const textCol = findCol('댓글 텍스트', '댓글 내용', 'Comment Text', 'comment_text', 'content', 'text', 'body', 'comment');
+  const dateCol = findCol('댓글 생성 타임스탬프', '생성 타임스탬프', 'Timestamp', 'Created At', 'Date', 'Time');
+  const urlCol = findCol('url', 'link', '링크', 'Comment URL', 'Video URL');
   const platformCol = findCol('platform', '플랫폼');
   const typeCol = findCol('type', '유형');
   const authorCol = findCol('channel', 'author', '작성자');
@@ -308,17 +371,9 @@ function parseCsvContent(rawText: string, fileName: string, idPrefix: string): A
     const row = rows[i];
     const commentId = commentIdCol >= 0 ? row[commentIdCol]?.trim() : '';
     const videoId = videoIdCol >= 0 ? row[videoIdCol]?.trim() : '';
+    const postId = postIdCol >= 0 ? row[postIdCol]?.trim() : '';
 
-    let content = textCol >= 0 ? row[textCol]?.trim() : '';
-    // Google Takeout YouTube comments.csv에서는 JSON 조각 {"text":"..."} 형태로 들어오는 경우도 처리
-    if (content && content.startsWith('{') && content.includes('"text"')) {
-      try {
-        const parsed = JSON.parse(content);
-        if (typeof parsed.text === 'string') content = parsed.text;
-      } catch {
-        // 원문 유지
-      }
-    }
+    let content = textCol >= 0 ? extractYouTubeCommentText(row[textCol] ?? '') : '';
 
     let originalUrl: string | null = urlCol >= 0 && row[urlCol]?.trim() ? row[urlCol].trim() : null;
     let linkTargetType: 'COMMENT' | 'POST_OR_VIDEO' | 'NONE' = originalUrl ? 'POST_OR_VIDEO' : 'NONE';
@@ -331,6 +386,10 @@ function parseCsvContent(rawText: string, fileName: string, idPrefix: string): A
         originalUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
         linkTargetType = 'POST_OR_VIDEO';
       }
+    } else if (!originalUrl && postId) {
+      // 커뮤니티 게시물: 게시물 위치까지만 이동. 댓글 직접 이동을 보장하지 않음.
+      originalUrl = `https://www.youtube.com/post/${encodeURIComponent(postId)}`;
+      linkTargetType = 'POST_OR_VIDEO';
     } else if (originalUrl && originalUrl.includes('lc=')) {
       linkTargetType = 'COMMENT';
     }
