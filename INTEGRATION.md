@@ -1,6 +1,6 @@
 # 프론트엔드·백엔드 통합본
 
-GitHub `main`의 `600e01b`를 기준으로 로컬에서 수정한 JSON·CSS 프론트엔드를 합쳤습니다. 백엔드는 이 커밋의 코드를 유지합니다. 통합 변경은 `integration/frontend-backend` 브랜치에서 관리합니다.
+GitHub `main`의 `600e01b`를 기준으로 로컬에서 수정한 JSON·CSS 프론트엔드를 합쳤습니다. 백엔드는 이 커밋의 코드를 유지합니다. GitHub로 push하지 않았습니다.
 
 ## 포함된 변경
 
@@ -45,7 +45,7 @@ finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($keyPointer) }
 
 ## 검증 명령
 
-통합본의 프론트엔드 자동 테스트 4개와 로컬 Postman HTTP 검증 6개가 통과했습니다. Java 21을 프로세스에 지정한 백엔드 테스트 5개도 통과했습니다. 실제 Gemini 호출과 브라우저 클릭 검증은 포함하지 않습니다.
+통합본의 프론트엔드 자동 테스트 4개와 로컬 Postman HTTP 검증 6개가 통과했습니다. Java 21을 프로세스에 지정한 백엔드 테스트 5개도 통과했습니다. 실제 Gemini 호출은 포함하지 않습니다. CSS 누락 수정 후 Chrome에서 1440px 데스크톱·390px 모바일 화면, 샘플 로컬 검사, 실제 AI 동의 전 비활성화, 정리 완료 목록 이동을 확인했으며 브라우저 오류는 없었습니다.
 
 ```powershell
 # frontend 폴더

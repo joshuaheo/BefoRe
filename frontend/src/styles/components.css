@@ -19,7 +19,7 @@
 .landing-grid { display:grid; grid-template-columns:1fr 1fr; gap:68px; align-items:center; }
 .hero-copy { padding:24px 0; }
 .eyebrow { display:inline-flex; align-items:center; gap:10px; color:var(--color-brand); font-size:14px; font-weight:700; }
-.hero-copy h1 { font-size:clamp(36px,4.1vw,58px); font-weight:800; line-height:1.23; letter-spacing:-2.5px; margin:24px 0; }
+.hero-copy h1 { font-size:clamp(36px,4.1vw,58px); font-weight:800; line-height:1.23; letter-spacing:-2.5px; margin:24px 0; word-break:keep-all; }
 .hero-copy em { color:var(--color-brand); font-style:normal; }
 .hero-description { color:var(--color-muted); font-size:18px; line-height:1.85; margin-bottom:32px; }
 .privacy-note { display:flex; gap:12px; color:var(--color-brand); font-size:14px; margin-bottom:16px; align-items:flex-start; }
@@ -112,7 +112,6 @@
   .landing-grid,.scope-grid { grid-template-columns:1fr; gap:28px; }
   .hero-copy { padding:8px 0; }
   .hero-copy h1 { font-size:42px; letter-spacing:-1.8px; }
-  .hero-copy h1 br:last-child { display:none; }
   .hero-description { font-size:16px; margin-bottom:24px; }
   .panel { padding:22px; border-radius:20px; }
   .journey-section { margin-top:40px; }
