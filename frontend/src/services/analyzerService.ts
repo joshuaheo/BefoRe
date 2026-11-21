@@ -8,6 +8,9 @@ import type {
 } from '../types/activity';
 import { CURRENT_POLICY_VERSION } from '../utils/fileParser';
 
+// Browser-session-only shared team code; never commit actual Gemini key.
+let demoAccessCode = '';
+
 /**
  * 댓글 분석 엔진 (묶음 단위 온라인 처리)
  *
@@ -325,13 +328,26 @@ export async function analyzeBatch(params: {
 
   if (mode === 'BACKEND_API') {
     const payload = buildMinimalAnalyzePayload(items);
-    const res = await fetch('/api/analyze', {
+    const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+    let demoToken = '';
+    if (apiBase) {
+      if (!demoAccessCode) {
+        demoAccessCode = window.prompt('Re:Clean team access code (NOT Gemini API key):')?.trim() ?? '';
+      }
+      demoToken = demoAccessCode;
+      if (!demoToken) throw new Error('A team access code is required.');
+    }
+    const res = await fetch(`${apiBase}/api/analyze`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(demoToken ? { 'X-Demo-Token': demoToken } : {}),
+      },
       body: JSON.stringify(payload),
       signal,
     });
     if (!res.ok) {
+      if (res.status === 401) demoAccessCode = '';
       throw new Error(`분석 서버 응답 오류 (HTTP ${res.status})`);
     }
     return (await res.json()) as AnalyzeApiResponse;
