@@ -240,22 +240,43 @@ function parseJsonContent(rawText: string, fileName: string, idPrefix: string): 
     return items;
   }
 
-  // 2) Instagram liked_posts.json (likes_media_likes / likes_comment_likes)
-  const igLikesArray = data?.likes_media_likes || data?.likes_comment_likes;
-  if (Array.isArray(igLikesArray)) {
-    igLikesArray.forEach((entry: Record<string, unknown>, idx: number) => {
-      const listData = (entry.string_list_data as Array<{ value?: string; href?: string; timestamp?: number }>) || [];
+  // 2) Instagram 좋아요: 키로 감싼 배열 + 최상위 liked_posts.json 배열 지원.
+  // 댓글 배열은 위에서 먼저 처리되므로 좋아요로 잘못 분류하지 않는다.
+  const baseName = lowerName.split(/[\/>]/).pop()?.trim() || '';
+  const namedLikesFile = /^(?:liked_posts|liked_comments|likes_media_likes|likes_comment_likes)(?:_\d+)?(?:\(\d+\))*\.json$/.test(baseName);
+  const igLikesArray: unknown[] | null = Array.isArray(data)
+    ? (namedLikesFile || data.some((entry) =>
+        isJsonObject(entry) &&
+        Array.isArray(entry.string_list_data) &&
+        typeof entry.title === 'string'
+      )) ? data : null
+    : isJsonObject(data)
+      ? Array.isArray(data.likes_media_likes)
+        ? data.likes_media_likes
+        : Array.isArray(data.likes_comment_likes)
+          ? data.likes_comment_likes
+          : null
+      : null;
+
+  if (igLikesArray !== null) {
+    igLikesArray.forEach((entry, idx) => {
+      if (!isJsonObject(entry)) return;
+      const listData = Array.isArray(entry.string_list_data)
+        ? entry.string_list_data.filter(isJsonObject)
+        : [];
       const first = listData[0];
       const title = typeof entry.title === 'string' ? decodeMetaMojibake(entry.title) : '';
+      const value = typeof first?.value === 'string' ? first.value : '';
+      const href = typeof first?.href === 'string' ? first.href : null;
       items.push(
         createBaseItem({
           id: `${idPrefix}-ig-like-${idx + 1}`,
           platform: 'INSTAGRAM',
           type: 'LIKE',
-          content: title ? `@${title}의 게시물에 좋아요` : first?.value || '좋아요 표시한 게시물',
+          content: title ? `@${title}의 게시물에 좋아요` : value || '좋아요 표시한 게시물',
           createdAt: normalizeTimestamp(first?.timestamp),
-          originalUrl: first?.href || null,
-          linkTargetType: first?.href ? 'POST_OR_VIDEO' : 'NONE',
+          originalUrl: href,
+          linkTargetType: href ? 'POST_OR_VIDEO' : 'NONE',
           targetAuthor: title || undefined,
           sourceFileName: fileName,
         })
@@ -357,8 +378,8 @@ function parseCsvContent(rawText: string, fileName: string, idPrefix: string): A
   const commentIdCol = findCol('댓글 ID', 'Comment ID', 'comment_id');
   const videoIdCol = findCol('동영상 ID', 'Video ID', 'video_id');
   const postIdCol = findCol('게시물 ID', 'Post ID', 'post_id');
-  const textCol = findCol('댓글 텍스트', '댓글 내용', 'Comment Text', 'comment_text', 'content', 'text', 'body', 'comment');
-  const dateCol = findCol('댓글 생성 타임스탬프', '생성 타임스탬프', 'Timestamp', 'Created At', 'Date', 'Time');
+  const textCol = findCol('댓글 텍스트', '댓글 내용', 'Comment Text', 'comment_text', 'content', 'text', 'body', 'comment', 'title', '제목');
+  const dateCol = findCol('댓글 생성 타임스탬프', '생성 타임스탬프', 'Timestamp', 'Created At', 'Date', 'Time', 'created', '추가된 시간', '작성', '작성일');
   const urlCol = findCol('url', 'link', '링크', 'Comment URL', 'Video URL');
   const platformCol = findCol('platform', '플랫폼');
   const typeCol = findCol('type', '유형');
