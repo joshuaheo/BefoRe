@@ -1,0 +1,7 @@
+version: 1
+name: reclean-analysis
+origin: localhost
+interceptRequests: true
+scenarios:
+  - name: default
+    path: default.js

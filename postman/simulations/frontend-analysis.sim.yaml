@@ -1,0 +1,8 @@
+simulation: frontend-analysis
+routing: path
+mocks:
+  - name: analysis-backend
+    routeKey: backend
+    origin:
+      - localhost
+    path: postman/mocks/analysis

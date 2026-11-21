@@ -1,0 +1,12 @@
+:root {
+  --color-brand: #0f766e;
+  --color-brand-dark: #115e59;
+  --color-brand-soft: #edf8f5;
+  --color-ink: #142f33;
+  --color-muted: #52656e;
+  --color-border: #dce6e7;
+  --color-surface: #fff;
+  --radius-card: 24px;
+  --radius-control: 12px;
+  --shadow-card: 0 12px 40px #163a4010;
+}

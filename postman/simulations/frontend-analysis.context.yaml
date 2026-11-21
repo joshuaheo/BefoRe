@@ -1,0 +1,30 @@
+purpose:
+  stands_in_for: ReClean analysis backend POST /api/analyze
+  unblocks: Frontend transport and failure handling without a Gemini key or paid requests
+assumptions:
+  - id: backend-response-contract
+    status: supported
+    claim: The frontend expects the AnalyzeResponse and AnalyzeItemResponse shapes from upstream 600e01b.
+    reason: The stand-in is based on the backend DTOs, not on inferred Gemini behavior.
+    verification: On 2026-11-21 read the backend DTOs and DemoAccessFilter, then ran frontend tests/backend-http.test.cjs against the local Postman stand-in. Six HTTP tests passed and NDJSON request events confirmed POST /api/analyze reached the backend member.
+    source: backend/src/main/java/com/reclean/dto; backend/src/main/java/com/reclean/config/DemoAccessFilter.java
+    updated_at: '2026-11-21'
+  - id: frontend-transport-failure-handling
+    status: supported
+    claim: In the scenarios run the actual frontend client sends only masked request fields and rejects invalid responses, HTTP failures and timeouts, while preserving AbortError for cancellation.
+    reason: The application client ran over real local HTTP against a controlled stand-in. This establishes client behavior in these scenarios, not production availability or Gemini quality.
+    verification: Six tests passed on 2026-11-21 covering success and optional X-Demo-Token, HTTP 400/401/429/502/503, missing/duplicate/foreign IDs, policy and status mismatches, non-JSON responses, timeout, cancellation and retry. Read listening and request events in the local NDJSON log. Browser clicks and CORS were not exercised.
+    source: frontend/src/services/backendClient.ts; frontend/tests/backend-http.test.cjs; postman/mocks/analysis/default.js
+    updated_at: '2026-11-21'
+  - id: real-gemini-behavior
+    status: unknown
+    claim: Real Gemini responses and provider availability support the intended user flow.
+    reason: No real Gemini key or request has been used. Synthetic results establish no classification quality or provider availability.
+    verification: Not exercised against Gemini; requires a configured backend and explicit real analysis consent.
+    source: backend/src/main/java/com/reclean/service/GeminiAnalyzeClient.java
+    updated_at: '2026-11-21'
+fingerprints:
+  - id: integration-20261121
+    date: '2026-11-21'
+    commit: 600e01b with uncommitted frontend integration changes
+    cli: Postman CLI 1.93.0 installed through npm; signed out, owner mock search skipped

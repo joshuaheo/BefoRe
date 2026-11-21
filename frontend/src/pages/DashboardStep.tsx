@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -27,9 +27,9 @@ import type {
   SessionMetrics,
 } from '../types/activity';
 import { getLocalYear, getUserTimeZoneLabel, isLateNightLocal } from '../utils/formatters';
-import { AnalysisProgressBanner } from './AnalysisProgressBanner';
-import { ActivityCard } from './ActivityCard';
-import { FocusCleanupMode } from './FocusCleanupMode';
+import { AnalysisProgressBanner } from '../components/AnalysisProgressBanner';
+import { ActivityCard } from '../components/ActivityCard';
+import { FocusCleanupMode } from '../components/FocusCleanupMode';
 
 interface DashboardStepProps {
   items: ActivityItem[];
@@ -76,6 +76,7 @@ export function DashboardStep({
 
   // 검색 & 필터 상태
   const [searchQuery, setSearchQuery] = useState('');
+  const [page, setPage] = useState(1);
   const [platformFilter, setPlatformFilter] = useState<'ALL' | Platform>('ALL');
   const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>('ALL');
   const [analysisStatusFilter, setAnalysisStatusFilter] = useState<'ALL' | AnalysisStatus>('ALL');
@@ -90,6 +91,7 @@ export function DashboardStep({
   const [selectedTasteTag, setSelectedTasteTag] = useState<'ALL_TASTE' | PersonalTasteTag>('ALL_TASTE');
 
   const userTimeZone = useMemo(() => getUserTimeZoneLabel(), []);
+  useEffect(() => { setPage(1); }, [searchQuery, mainTab, platformFilter, priorityFilter, analysisStatusFilter, actionStatusFilter, beforeYear, lateNightOnly, tasteFilterEnabled, selectedTasteTag]);
 
   // === 엄격히 분리된 통계 집계 (기획서 4-3, 4-4, 7-3, 11-3) ===
   const stats = useMemo(() => {
@@ -242,6 +244,10 @@ export function DashboardStep({
     searchQuery,
   ]);
 
+  const pageCount = Math.max(1, Math.ceil(filteredItems.length / 20));
+  const currentPage = Math.min(page, pageCount);
+  const visibleItems = filteredItems.slice((currentPage - 1) * 20, currentPage * 20);
+
   const cleanupQueueItems = useMemo(
     () => items.filter((i) => i.selectedForCleanup),
     [items]
@@ -283,7 +289,7 @@ export function DashboardStep({
               <h1 className="text-base font-bold text-slate-900">
                 댓글 검토 요약 (총 {stats.totalComments}건)
               </h1>
-              <p className="mt-0.5 text-[11px] text-slate-500">
+              <p className="mt-0.5 text-xs text-slate-500">
                 분석 성공 {stats.succeededCount} · 판단 보류 {stats.undeterminedCount} · 분석 실패{' '}
                 {stats.failedCount} · 미분석 {stats.notAnalyzedCount} —{' '}
                 <strong className="font-semibold text-slate-700">
@@ -294,8 +300,9 @@ export function DashboardStep({
 
             <button
               type="button"
+              disabled={isAnalyzing}
               onClick={onGoToScope}
-              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
             >
               분석 범위 다시 설정
             </button>
@@ -315,14 +322,14 @@ export function DashboardStep({
                   : 'border-rose-200/80 bg-rose-50/40 hover:bg-rose-50'
               }`}
             >
-              <div className="flex items-center gap-1 text-xs font-bold text-rose-700">
+              <div className="flex items-center gap-1 text-sm font-bold text-rose-700">
                 <ShieldAlert className="h-3.5 w-3.5" />
                 우선 검토
               </div>
               <p className="mt-1 text-2xl font-extrabold text-rose-900 tabular-nums">
                 {stats.highCount}
               </p>
-              <p className="text-[10px] text-rose-700/80">강한 표현·개인정보 후보</p>
+              <p className="text-xs text-rose-700/80">강한 표현·개인정보 후보</p>
             </button>
 
             <button
@@ -338,14 +345,14 @@ export function DashboardStep({
                   : 'border-amber-200/80 bg-amber-50/40 hover:bg-amber-50'
               }`}
             >
-              <div className="flex items-center gap-1 text-xs font-bold text-amber-800">
+              <div className="flex items-center gap-1 text-sm font-bold text-amber-800">
                 <AlertTriangle className="h-3.5 w-3.5" />
                 검토 권장
               </div>
               <p className="mt-1 text-2xl font-extrabold text-amber-950 tabular-nums">
                 {stats.mediumCount}
               </p>
-              <p className="text-[10px] text-amber-800/80">문맥 직접 확인 필요</p>
+              <p className="text-xs text-amber-800/80">문맥 직접 확인 필요</p>
             </button>
 
             <button
@@ -361,11 +368,11 @@ export function DashboardStep({
                   : 'border-slate-200 bg-slate-50/60 hover:bg-slate-100'
               }`}
             >
-              <div className="text-xs font-bold text-slate-700">낮은 우선순위</div>
+              <div className="text-sm font-bold text-slate-700">낮은 우선순위</div>
               <p className="mt-1 text-2xl font-extrabold text-slate-900 tabular-nums">
                 {stats.lowCount}
               </p>
-              <p className="text-[10px] text-slate-500">신호 적음 (안전 보장 아님)</p>
+              <p className="text-xs text-slate-500">신호 적음 (안전 보장 아님)</p>
             </button>
 
             <button
@@ -381,14 +388,14 @@ export function DashboardStep({
                   : 'border-violet-200/70 bg-violet-50/35 hover:bg-violet-50'
               }`}
             >
-              <div className="flex items-center gap-1 text-xs font-bold text-violet-800">
+              <div className="flex items-center gap-1 text-sm font-bold text-violet-800">
                 <AlertCircle className="h-3.5 w-3.5" />
                 보류·실패·미분석
               </div>
               <p className="mt-1 text-2xl font-extrabold text-violet-950 tabular-nums">
                 {stats.undeterminedCount + stats.failedCount + stats.notAnalyzedCount}
               </p>
-              <p className="text-[10px] text-violet-800/80">
+              <p className="text-xs text-violet-800/80">
                 보류 {stats.undeterminedCount} · 실패 {stats.failedCount} · 미분석 {stats.notAnalyzedCount}
               </p>
             </button>
@@ -400,7 +407,7 @@ export function DashboardStep({
           <div>
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-slate-900">내 정리 진행률</h2>
-              <span className="text-xs font-bold text-teal-700 tabular-nums">
+              <span className="text-sm font-bold text-teal-700 tabular-nums">
                 {stats.cleanupTargetCount > 0 ? `${cleanupProgressPercent}%` : '대상 없음'}
               </span>
             </div>
@@ -413,7 +420,7 @@ export function DashboardStep({
                     / {stats.cleanupTargetCount}건
                   </span>
                 </p>
-                <p className="mt-0.5 text-[11px] text-slate-500">
+                <p className="mt-0.5 text-xs text-slate-500">
                   정리 완료로 표시한 수 / 정리 대상으로 선택한 수
                 </p>
                 <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
@@ -424,7 +431,7 @@ export function DashboardStep({
                 </div>
               </>
             ) : (
-              <div className="mt-2 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+              <div className="mt-2 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">
                 현재 정리 대상으로 선택된 항목이 0건입니다. 각 카드의 <strong>‘정리 대상’</strong> 체크박스로 대상을 선택할 수 있습니다.
               </div>
             )}
@@ -434,7 +441,7 @@ export function DashboardStep({
             <button
               type="button"
               onClick={() => setFocusMode((v) => !v)}
-              className={`flex w-full items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-bold transition ${
+              className={`flex w-full items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-sm font-bold transition ${
                 focusMode
                   ? 'border border-teal-300 bg-teal-50 text-teal-900 hover:bg-teal-100'
                   : 'bg-teal-600 text-white shadow-xs hover:bg-teal-700'
@@ -445,7 +452,7 @@ export function DashboardStep({
                 ? '전체 카드 목록으로 보기'
                 : `연속 정리 체크리스트 모드 (${stats.cleanupTargetCount}건)`}
             </button>
-            <p className="text-center text-[10px] text-slate-400">
+            <p className="text-center text-xs text-slate-400">
               ‘정리 완료’는 사용자가 직접 처리했다고 기록한 상태입니다.
             </p>
           </div>
@@ -469,7 +476,7 @@ export function DashboardStep({
               <button
                 type="button"
                 onClick={() => setMainTab('COMMENTS')}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold transition ${
                   mainTab === 'COMMENTS'
                     ? 'bg-slate-900 text-white shadow-xs'
                     : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -477,7 +484,7 @@ export function DashboardStep({
               >
                 <MessageSquareText className="h-4 w-4" />
                 댓글 검토
-                <span className="rounded-full bg-white/20 px-1.5 py-0.5 text-[11px] tabular-nums">
+                <span className="rounded-full bg-white/20 px-1.5 py-0.5 text-xs tabular-nums">
                   {stats.totalComments}
                 </span>
               </button>
@@ -485,7 +492,7 @@ export function DashboardStep({
               <button
                 type="button"
                 onClick={() => setMainTab('LIKES')}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold transition ${
                   mainTab === 'LIKES'
                     ? 'bg-slate-900 text-white shadow-xs'
                     : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -494,7 +501,7 @@ export function DashboardStep({
                 <Heart className="h-4 w-4 text-rose-500" />
                 좋아요 정리
                 <span
-                  className={`rounded-full px-1.5 py-0.5 text-[11px] tabular-nums ${
+                  className={`rounded-full px-1.5 py-0.5 text-xs tabular-nums ${
                     mainTab === 'LIKES' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
                   }`}
                 >
@@ -505,7 +512,7 @@ export function DashboardStep({
               <button
                 type="button"
                 onClick={() => setMainTab('DONE')}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold transition ${
                   mainTab === 'DONE'
                     ? 'bg-teal-700 text-white shadow-xs'
                     : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -514,7 +521,7 @@ export function DashboardStep({
                 <CheckCircle2 className="h-4 w-4" />
                 정리 완료 표시 목록
                 <span
-                  className={`rounded-full px-1.5 py-0.5 text-[11px] tabular-nums ${
+                  className={`rounded-full px-1.5 py-0.5 text-xs tabular-nums ${
                     mainTab === 'DONE' ? 'bg-white/20 text-white' : 'bg-teal-50 text-teal-800'
                   }`}
                 >
@@ -523,7 +530,7 @@ export function DashboardStep({
               </button>
             </div>
 
-            <span className="text-xs text-slate-500 tabular-nums">
+            <span className="text-sm text-slate-500 tabular-nums">
               현재 표시 중: <strong className="text-slate-900">{filteredItems.length}건</strong> · 시간대:{' '}
               {userTimeZone}
             </span>
@@ -531,7 +538,7 @@ export function DashboardStep({
 
           {/* 좋아요 탭 안내 배너 (기획서 5장) */}
           {mainTab === 'LIKES' && (
-            <div className="flex items-start gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs leading-relaxed text-slate-700">
+            <div className="flex items-start gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-relaxed text-slate-700">
               <Info className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" />
               <div>
                 <p className="font-bold text-slate-900">
@@ -556,7 +563,7 @@ export function DashboardStep({
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="댓글 내용, 이유, 계정명, 분류 검색…"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-500 focus:bg-white focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-500 focus:bg-white focus:outline-none"
                 />
               </div>
 
@@ -566,7 +573,7 @@ export function DashboardStep({
                   aria-label="플랫폼 필터"
                   value={platformFilter}
                   onChange={(e) => setPlatformFilter(e.target.value as 'ALL' | Platform)}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-teal-500 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 focus:border-teal-500 focus:outline-none"
                 >
                   <option value="ALL">모든 플랫폼</option>
                   <option value="YOUTUBE">YouTube</option>
@@ -582,14 +589,14 @@ export function DashboardStep({
                   onChange={(e) =>
                     setAnalysisStatusFilter(e.target.value as 'ALL' | AnalysisStatus)
                   }
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-teal-500 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 focus:border-teal-500 focus:outline-none"
                 >
                   <option value="ALL">모든 분석 상태</option>
-                  <option value="SUCCEEDED">분석 성공 (SUCCEEDED)</option>
-                  <option value="UNDETERMINED">판단 보류 (UNDETERMINED)</option>
-                  <option value="FAILED">분석 실패 (FAILED)</option>
+                  <option value="SUCCEEDED">분석 성공</option>
+                  <option value="UNDETERMINED">판단 보류</option>
+                  <option value="FAILED">분석 실패</option>
                   <option value="NOT_REQUESTED">미분석 / 대상 아님</option>
-                  <option value="UNAVAILABLE">분석 불가 (UNAVAILABLE)</option>
+                  <option value="UNAVAILABLE">분석 불가</option>
                 </select>
               </div>
 
@@ -602,13 +609,13 @@ export function DashboardStep({
                   onChange={(e) =>
                     setActionStatusFilter(e.target.value as 'ALL' | ActionStatus)
                   }
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-teal-500 focus:outline-none disabled:bg-slate-100"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 focus:border-teal-500 focus:outline-none disabled:bg-slate-100"
                 >
                   <option value="ALL">모든 정리 상태</option>
-                  <option value="UNREVIEWED">미검토 (UNREVIEWED)</option>
-                  <option value="LATER">나중에 검토 (LATER)</option>
-                  <option value="NO_ACTION">문제없음 (NO_ACTION)</option>
-                  <option value="USER_MARKED_DONE">정리 완료 표시 (DONE)</option>
+                  <option value="UNREVIEWED">미검토</option>
+                  <option value="LATER">나중에 검토</option>
+                  <option value="NO_ACTION">문제없음</option>
+                  <option value="USER_MARKED_DONE">정리 완료 표시</option>
                 </select>
               </div>
             </div>
@@ -616,7 +623,7 @@ export function DashboardStep({
             {/* 2행: 시간·시기 탐색(조회 전용) & 개인 취향 필터(선택 토글) */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
               {/* 시간·시기 탐색 */}
-              <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="inline-flex items-center gap-1 font-semibold text-slate-600">
                   <Calendar className="h-3.5 w-3.5 text-slate-400" />
                   시기·시간 탐색 (조회용):
@@ -627,7 +634,7 @@ export function DashboardStep({
                   onChange={(e) =>
                     setBeforeYear(e.target.value === 'ALL' ? 'ALL' : Number(e.target.value))
                   }
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700"
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-sm font-medium text-slate-700"
                 >
                   <option value="ALL">전체 기간</option>
                   <option value={2025}>2025년 이전</option>
@@ -640,7 +647,7 @@ export function DashboardStep({
                   type="button"
                   onClick={() => setLateNightOnly((v) => !v)}
                   title="조회 편의용 시간대 필터입니다. 새벽 작성이라는 이유로 위험도를 높이지 않습니다."
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-sm font-semibold transition ${
                     lateNightOnly
                       ? 'border-indigo-400 bg-indigo-50 text-indigo-800'
                       : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
@@ -657,7 +664,7 @@ export function DashboardStep({
                   <button
                     type="button"
                     onClick={() => setTasteFilterEnabled((v) => !v)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-sm font-semibold transition ${
                       tasteFilterEnabled
                         ? 'border-purple-400 bg-purple-50 text-purple-800'
                         : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
@@ -671,7 +678,7 @@ export function DashboardStep({
                 <button
                   type="button"
                   onClick={resetFilters}
-                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-sm font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800"
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5" />
                   필터 초기화
@@ -681,7 +688,7 @@ export function DashboardStep({
 
             {/* 개인 취향 필터 세부 바 (사용자가 직접 켰을 때만 노출) */}
             {mainTab === 'COMMENTS' && tasteFilterEnabled && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-200 bg-purple-50/60 px-3.5 py-2.5 text-xs text-purple-950">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-200 bg-purple-50/60 px-3.5 py-2.5 text-sm text-purple-950">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-bold text-purple-800">개인 취향 필터 (유해 통계 분리):</span>
                   {(
@@ -696,7 +703,7 @@ export function DashboardStep({
                       key={val}
                       type="button"
                       onClick={() => setSelectedTasteTag(val)}
-                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                      className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
                         selectedTasteTag === val
                           ? 'bg-purple-700 text-white'
                           : 'bg-white text-purple-800 ring-1 ring-purple-200 hover:bg-purple-100'
@@ -706,7 +713,7 @@ export function DashboardStep({
                     </button>
                   ))}
                 </div>
-                <span className="text-[11px] text-purple-800/80">
+                <span className="text-xs text-purple-800/80">
                   취향 필터는 유해 표현 검토 기준이 아니며 통계에 합산되지 않습니다.
                 </span>
               </div>
@@ -720,7 +727,7 @@ export function DashboardStep({
               <h3 className="mt-3 text-sm font-bold text-slate-900">
                 조건에 맞는 활동 항목이 없습니다
               </h3>
-              <p className="mt-1 text-xs text-slate-500">
+              <p className="mt-1 text-sm text-slate-500">
                 {mainTab === 'DONE'
                   ? '아직 ‘정리 완료로 표시’한 항목이 없습니다. 원본에서 정리한 뒤 완료를 체크해 보세요.'
                   : '검색어나 필터 조건을 변경하거나 초기화해 보세요.'}
@@ -729,7 +736,7 @@ export function DashboardStep({
                 <button
                   type="button"
                   onClick={resetFilters}
-                  className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                  className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-100"
                 >
                   모든 필터 초기화
                 </button>
@@ -737,7 +744,7 @@ export function DashboardStep({
             </div>
           ) : (
             <div className="space-y-3.5">
-              {filteredItems.map((item) => (
+              {visibleItems.map((item) => (
                 <ActivityCard
                   key={item.id}
                   item={item}
@@ -749,6 +756,11 @@ export function DashboardStep({
                   onRequestOptionalLikeAnalysis={onRequestOptionalLikeAnalysis}
                 />
               ))}
+              {filteredItems.length > 20 && <nav className="pagination" aria-label="활동 목록 페이지">
+                <button className="button button-secondary" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>이전</button>
+                <span aria-live="polite">{currentPage} / {pageCount} 페이지 · 총 {filteredItems.length}건</span>
+                <button className="button button-secondary" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)}>다음</button>
+              </nav>}
             </div>
           )}
         </>

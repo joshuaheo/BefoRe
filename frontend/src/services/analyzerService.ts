@@ -1,3 +1,5 @@
+import demoActivities from '../data/demoActivities.json';
+import mockAnalysis from '../data/mockAnalysis.json';
 import type {
   ActivityItem,
   AnalysisMode,
@@ -7,6 +9,7 @@ import type {
   PersonalTasteTag,
 } from '../types/activity';
 import { CURRENT_POLICY_VERSION } from '../utils/fileParser';
+import { requestBackendAnalysis } from './backendClient';
 
 /**
  * 댓글 분석 엔진 (묶음 단위 온라인 처리)
@@ -308,6 +311,7 @@ export async function analyzeBatch(params: {
   mode: AnalysisMode;
   signal: AbortSignal;
   simulateFailure?: boolean;
+  demoToken?: string;
 }): Promise<AnalyzeApiResponse> {
   const { items, mode, signal, simulateFailure } = params;
 
@@ -326,16 +330,7 @@ export async function analyzeBatch(params: {
   if (mode === 'BACKEND_API') {
     const payload = buildMinimalAnalyzePayload(items);
     const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
-    const res = await fetch(`${apiBase}/api/analyze`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal,
-    });
-    if (!res.ok) {
-      throw new Error(`분석 서버 응답 오류 (HTTP ${res.status})`);
-    }
-    return (await res.json()) as AnalyzeApiResponse;
+    return requestBackendAnalysis(payload, { apiBase, signal, demoToken: params.demoToken });
   }
 
   // PROTOTYPE_AI: 묶음당 현실적인 처리 지연 시뮬레이션 (320~620ms)
@@ -348,7 +343,13 @@ export async function analyzeBatch(params: {
 
   return {
     policyVersion: CURRENT_POLICY_VERSION,
-    results: items.map(simulateContextualEvaluation),
+    results: items.map(item => {
+      const sample = demoActivities.find(seed => seed.id === item.id && seed.content === item.content);
+      const fixture = item.dataOrigin === 'DEMO_SYNTHETIC' && sample
+        ? mockAnalysis.results.find(result => result.id === item.id) : undefined;
+      const result = fixture ? fixture as AnalyzeApiItemResponse : simulateContextualEvaluation(item);
+      return { ...result, analysisScope: '시연 분석 · ' + result.analysisScope + ' (실제 AI 호출 없음)' };
+    }),
   };
 }
 

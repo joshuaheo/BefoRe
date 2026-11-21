@@ -35,6 +35,7 @@ export function TransparencyDrawer({ open, onClose }: TransparencyDrawerProps) {
         </div>
 
         <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5 text-sm text-slate-700">
+          <p className="notice notice-success">시연 분석과 로컬 규칙 검사는 브라우저에서만 실행합니다. 실제 AI 분석을 선택하고 전송에 동의한 경우에만 마스킹된 댓글을 백엔드와 Gemini로 보냅니다. Gemini API 키는 서버에서만 관리합니다.</p>
           {/* 검토 우선순위 정의 */}
           <section className="space-y-3">
             <div className="flex items-center gap-2 font-bold text-slate-900">

@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "node tests/analysis.test.cjs",
+    "test:api": "node tests/backend-http.test.cjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview"
   },

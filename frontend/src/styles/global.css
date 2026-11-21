@@ -1,0 +1,10 @@
+body { line-height: 1.65; font-size: 16px; }
+button, input, select { font: inherit; }
+button:disabled { cursor: not-allowed; }
+:focus-visible { outline: 3px solid #0d9488; outline-offset: 4px; }
+input { accent-color: var(--color-brand); }
+p { overflow-wrap: anywhere; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

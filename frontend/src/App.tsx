@@ -15,9 +15,9 @@ import {
   mergeAnalysisResult,
 } from './services/analyzerService';
 import { Header } from './components/Header';
-import { LandingUploadStep } from './components/LandingUploadStep';
-import { ScopeConfirmStep } from './components/ScopeConfirmStep';
-import { DashboardStep } from './components/DashboardStep';
+import { LandingUploadStep } from './pages/LandingUploadStep';
+import { ScopeConfirmStep } from './pages/ScopeConfirmStep';
+import { DashboardStep } from './pages/DashboardStep';
 import { ExportGuideModal } from './components/ExportGuideModal';
 import { ClearSessionModal } from './components/ClearSessionModal';
 import { TransparencyDrawer } from './components/TransparencyDrawer';
@@ -60,14 +60,18 @@ export function App() {
   const [clearModalOpen, setClearModalOpen] = useState(false);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const sessionVersionRef = useRef(0);
+  const backendTokenRef = useRef('');
   const itemsRef = useRef<ActivityItem[]>(items);
   itemsRef.current = items;
 
   const handleFilesSelected = async (files: File[]) => {
+    const sessionVersion = ++sessionVersionRef.current;
     setIsParsing(true);
     setParseWarnings([]);
     try {
       const result = await parseExportFiles(files);
+      if (sessionVersion !== sessionVersionRef.current) return;
       setParseWarnings(result.warnings);
       if (result.items.length === 0) {
         if (result.warnings.length === 0) {
@@ -91,12 +95,15 @@ export function App() {
         isDemoData: false,
       });
       setStep('SCOPE');
+    } catch (error) {
+      if (sessionVersion === sessionVersionRef.current) setParseWarnings([error instanceof Error ? error.message : '파일을 읽지 못했습니다. 파일 형식을 확인해 주세요.']);
     } finally {
-      setIsParsing(false);
+      if (sessionVersion === sessionVersionRef.current) setIsParsing(false);
     }
   };
 
   const handleLoadDemo = (demoMode: 'compact' | 'scale') => {
+    sessionVersionRef.current++;
     setParseWarnings([]);
     const demo = buildDemoDataset(demoMode);
     setItems(demo.items);
@@ -169,6 +176,7 @@ export function App() {
               items: batchItems,
               mode,
               signal: controller.signal,
+              demoToken: backendTokenRef.current,
               simulateFailure:
                 failBatchIndex !== null && currentBatch.batchIndex === failBatchIndex,
             });
@@ -203,6 +211,7 @@ export function App() {
             );
             setCompletedTargetComments((prev) => prev + currentBatch.itemIds.length);
           } catch (err) {
+            if (abortControllerRef.current !== controller) return;
             if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
               setBatches((prev) =>
                 prev.map((b) =>
@@ -254,6 +263,7 @@ export function App() {
       };
 
       await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
+      if (abortControllerRef.current !== controller) return;
 
       const totalElapsed = performance.now() - analysisStart;
       setMetrics((prev) => ({
@@ -271,12 +281,15 @@ export function App() {
     selectedCommentIds,
     mode,
     simulateOneBatchFailure,
+    demoToken,
   }: {
     selectedCommentIds: string[];
     mode: AnalysisMode;
     simulateOneBatchFailure: boolean;
+    demoToken?: string;
   }) => {
     setAnalysisMode(mode);
+    backendTokenRef.current = mode === 'BACKEND_API' ? demoToken ?? '' : '';
     const selectedSet = new Set(selectedCommentIds);
 
     // 선택되지 않은 댓글은 NOT_REQUESTED로 명시하고, 선택된 댓글은 PENDING으로 준비
@@ -377,13 +390,21 @@ export function App() {
   const handleRequestOptionalLikeAnalysis = async (id: string) => {
     const target = itemsRef.current.find((i) => i.id === id);
     if (!target) return;
+    const sessionVersion = sessionVersionRef.current;
     const updated = await analyzeOptionalLikeItem(target);
-    setItems((prev) => prev.map((item) => (item.id === id ? updated : item)));
+    if (sessionVersion !== sessionVersionRef.current) return;
+    const { analysisStatus, reviewPriority, categories, reason, evidence, analysisScope, statusDetail } = updated;
+    setItems((prev) => prev.map((item) => item.id === id
+      ? { ...item, analysisStatus, reviewPriority, categories, reason, evidence, analysisScope, statusDetail }
+      : item));
   };
 
   const handleConfirmClearSession = () => {
     abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    sessionVersionRef.current++;
     setItems([]);
+    backendTokenRef.current = '';
     setBatches([]);
     setMetrics(INITIAL_METRICS);
     setParseWarnings([]);
@@ -407,7 +428,7 @@ export function App() {
         onRequestClearSession={() => setClearModalOpen(true)}
       />
 
-      <main className="flex-1">
+      <main id="main-content" className="flex-1">
         {step === 'UPLOAD' && (
           <LandingUploadStep
             isParsing={isParsing}
@@ -422,6 +443,7 @@ export function App() {
         {step === 'SCOPE' && (
           <ScopeConfirmStep
             items={items}
+            parseWarnings={parseWarnings}
             metrics={metrics}
             onBackToUpload={() => setStep('UPLOAD')}
             onStartAnalysis={handleStartAnalysis}
@@ -439,6 +461,8 @@ export function App() {
         )}
 
         {step === 'DASHBOARD' && (
+          <>
+          <div className="dashboard-intro"><span className="eyebrow">나의 활동 보관함</span><h1>다시 읽고, 나답게 정리해요.</h1><p className="muted">{analysisMode === 'PROTOTYPE_AI' ? '시연 분석 결과입니다. 실제 AI를 호출하지 않습니다.' : analysisMode === 'BACKEND_API' ? '실제 AI 분석 모드입니다. 결과는 Gemini가 반환한 분석을 기반으로 표시합니다.' : '브라우저에서 실행한 로컬 규칙 검사 결과입니다.'} 원본을 확인하고 정리 여부를 직접 결정하세요.</p></div>
           <DashboardStep
             items={items}
             analysisMode={analysisMode}
@@ -455,8 +479,9 @@ export function App() {
             onMarkOriginalOpened={handleMarkOriginalOpened}
             onToggleSourceUnavailable={handleToggleSourceUnavailable}
             onRequestOptionalLikeAnalysis={handleRequestOptionalLikeAnalysis}
-            onGoToScope={() => setStep('SCOPE')}
+            onGoToScope={() => { if (!isAnalyzing) setStep('SCOPE'); }}
           />
+          </>
         )}
       </main>
 
@@ -466,7 +491,7 @@ export function App() {
             <strong>Re:Clean</strong> — AI는 과거 활동 검토를 보조하며, 삭제와 좋아요 취소는 사용자가 원본 플랫폼에서 직접 결정하고 실행합니다.
           </p>
           <p className="mt-1 text-slate-400">
-            검토 우선순위는 피해 발생 확률이나 법적 판단·안전 보장이 아니며, 모든 데이터는 현재 브라우저 세션 메모리에만 유지됩니다.
+            검토 우선순위는 피해 발생 확률이나 법적 판단·안전 보장이 아니며, 이 화면의 결과와 정리 상태는 현재 브라우저 세션 메모리에만 유지됩니다.
           </p>
         </div>
       </footer>

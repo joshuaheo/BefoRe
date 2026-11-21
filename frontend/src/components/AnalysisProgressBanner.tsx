@@ -68,7 +68,7 @@ export function AnalysisProgressBanner({
                   ? '로컬 규칙 전용'
                   : mode === 'BACKEND_API'
                     ? 'POST /api/analyze 연동'
-                    : '프로토타입 문맥 분석'}
+                    : '시연 분석 · 실제 AI 호출 없음'}
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-500">

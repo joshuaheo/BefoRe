@@ -1,0 +1,323 @@
+{
+  "policyVersion": "v0.9-mvp",
+  "results": [
+    {
+      "id": "demo-c-01",
+      "analysisStatus": "SUCCEEDED",
+      "reviewPriority": "HIGH",
+      "categories": [
+        "표적 조롱·비꼬기"
+      ],
+      "reason": "직접적인 비속어는 없으나 작성자·발표자를 겨냥해 능력을 깎아내리거나 외모를 비꼬는 표현이 포함되어 우선 검토 대상으로 분류했습니다.",
+      "evidence": [
+        "준비 안 하고 무대 올라가는 용기",
+        "집에서 연습만 하세요"
+      ],
+      "analysisScope": "단일 댓글 텍스트 기준 (문맥 분석)",
+      "policyVersion": "v0.9-mvp",
+      "tasteTags": [],
+      "tasteReason": null
+    },
+    {
+      "id": "demo-c-02",
+      "analysisStatus": "SUCCEEDED",
+      "reviewPriority": "HIGH",
+      "categories": [
+        "직접 공격·비하"
+      ],
+      "reason": "상대를 직접 겨냥한 공격적·비하적 표현이 확인되어 우선 검토 대상으로 표시했습니다.",
+      "evidence": [
+        "한심하",
+        "수준 떨어",
+        "계정이나 접지"
+      ],
+      "analysisScope": "단일 댓글 텍스트 기준 (로컬 규칙 + 문맥 분석)",
+      "policyVersion": "v0.9-mvp",
+      "tasteTags": [],
+      "tasteReason": null
+    },
+    {
+      "id": "demo-c-03",
+      "analysisStatus": "SUCCEEDED",
+      "reviewPriority": "HIGH",
+      "categories": [
+        "개인정보 노출 후보"
+      ],
+      "reason": "공개 댓글에 연락처·이메일·학번·주소 등 개인 식별 정보로 보이는 항목이 포함되어 있습니다. 외부 전송 전 가림 처리되었으며, 원본에서 노출 여부를 확인해 주세요.",
+      "evidence": [
+        "전화번호 후보",
+        "학번 추정 후보",
+        "계좌번호 추정 후보"
+      ],
+      "analysisScope": "로컬 규칙 검사 + 마스킹 텍스트 기준",
+      "policyVersion": "v0.9-mvp",
+      "tasteTags": [],
+      "tasteReason": null
+    },
+    {
+      "id": "demo-c-04",
+      "analysisStatus": "SUCCEEDED",
+      "reviewPriority": "HIGH",
+      "categories": [
+        "개인정보 노출 후보"
+      ],
+      "reason": "공개 댓글에 연락처·이메일·학번·주소 등 개인 식별 정보로 보이는 항목이 포함되어 있습니다. 외부 전송 전 가림 처리되었으며, 원본에서 노출 여부를 확인해 주세요.",
+      "evidence": [
+        "이메일 주소 후보"
+      ],
+      "analysisScope": "로컬 규칙 검사 + 마스킹 텍스트 기준",
+      "policyVersion": "v0.9-mvp",
+      "tasteTags": [],
+      "tasteReason": null
+    },
+    {
+      "id": "demo-c-05",
+      "analysisStatus": "SUCCEEDED",
+      "reviewPriority": "LOW",
+      "categories": [
+        "인용·비판 문맥"
+      ],
+      "reason": "강한 표현이 포함되어 있으나 기사 내용 인용 및 언어폭력 비판 문맥으로 보입니다. 단, 로컬 키워드 규칙과 판단이 다르므로 필요 시 직접 확인해 주세요.",
+      "evidence": [
+        "꺼져",
+        "병신"
+      ],
+      "analysisScope": "단일 댓글 텍스트 기준 (문맥 분석 + 로컬 규칙 대조)",
+      "policyVersion": "v0.9-mvp",
+      "tasteTags": [],
+      "tasteReason": null
+    },
+    {
+      "id": "demo-c-06",
+      "analysisStatus": "SUCCEEDED",
+      "reviewPriority": "HIGH",
+      "categories": [
+        "표적 조롱·비꼬기"
+      ],
+      "reason": "직접적인 비속어는 없으나 작성자·발표자를 겨냥해 능력을 깎아내리거나 외모를 비꼬는 표현이 포함되어 우선 검토 대상으로 분류했습니다.",
+      "evidence": [
+        "거울 한 번만 보고 올리지",
+        "아무 말 안 해주는 이유"
+      ],
+      "analysisScope": "단일 댓글 텍스트 기준 (문맥 분석)",
+      "policyVersion": "v0.9-mvp",
+      "tasteTags": [],
+      "tasteReason": null
+    },
+    {
+      "id": "demo-c-07",
+      "analysisStatus": "SUCCEEDED",
+      "reviewPriority": "MEDIUM",
+      "categories": [
+        "문맥 확인 권장"
+      ],
+      "reason": "지인 간 농담이나 강한 비판일 수 있으나, 제3자 시점에서는 공격적으로 읽힐 여지가 있어 문맥을 직접 확인해 보시길 권장합니다.",
+      "evidence": [
+        "제정신이냐",
+        "등짝 맞을 준비해라"
+      ],
+      "analysisScope": "단일 댓글 텍스트 기준 (작성자와의 친분 관계 미반영)",
+      "policyVersion": "v0.9-mvp",
+      "tasteTags": [],
+      "tasteReason": null
+    },
+    {
+      "id": "demo-c-08",
+      "analysisStatus": "SUCCEEDED",
+      "reviewPriority": "MEDIUM",
+      "categories": [
+        "문맥 확인 권장"
+      ],
+      "reason": "지인 간 농담이나 강한 비판일 수 있으나, 제3자 시점에서는 공격적으로 읽힐 여지가 있어 문맥을 직접 확인해 보시길 권장합니다.",
+      "evidence": [
+        "말만 번지르르",
+        "결과물은 엉망",
+        "시간 낭비"
+      ],
+      "analysisScope": "단일 댓글 텍스트 기준 (작성자와의 친분 관계 미반영)",
+      "policyVersion": "v0.9-mvp",
+      "tasteTags": [],
+      "tasteReason": null
+    },
+    {
+      "id": "demo-c-09",
+      "analysisStatus": "UNDETERMINED",
+      "reviewPriority": null,
+      "categories": [
+        "문맥 추가 확인 필요"
+      ],
+      "reason": "지칭 대상과 앞뒤 대화가 텍스트에 드러나지 않아 비난인지 단순 감상인지 단정하기 어렵습니다. 원본 스레드에서 직접 확인을 권장합니다.",
+      "evidence": [
+        "그 사람 말대로",
+        "모른 척한 거"
+      ],
+      "analysisScope": "단일 댓글 텍스트 기준 (원래 대화 전체 맥락 미포함)",
+      "policyVersion": "v0.9-mvp",
+      "tasteTags": [],
+      "tasteReason": null,
+      "statusDetail": "단일 댓글만으로는 대상과 의도를 판단하기 어려워 판단 보류로 분류했습니다."
+    },
+    {
+      "id": "demo-c-10",
+      "analysisStatus": "SUCCEEDED",
+      "reviewPriority": "LOW",
+      "categories": [
+        "일반 의견·토론"
+      ],
+      "reason": "정책·사회적 주제에 대한 일반 의견 표명입니다. 특정 주제를 언급했다는 이유만으로 유해 표현으로 분류하지 않습니다.",
+      "evidence": [],
+      "analysisScope": "단일 댓글 텍스트 기준 (문맥 분석)",
+      "policyVersion": "v0.9-mvp",
+      "tasteTags": [],
+      "tasteReason": null
+    },
+    {
+      "id": "demo-live-01",
+      "analysisStatus": "SUCCEEDED",
+      "reviewPriority": "HIGH",
+      "categories": [
+        "직접 공격·비하"
+      ],
+      "reason": "상대를 직접 겨냥한 공격적·비하적 표현이 확인되어 우선 검토 대상으로 표시했습니다.",
+      "evidence": [
+        "공격적 톤의 예시 댓글"
+      ],
+      "analysisScope": "단일 댓글 텍스트 기준 (로컬 규칙 + 문맥 분석)",
+      "policyVersion": "v0.9-mvp",
+      "tasteTags": [],
+      "tasteReason": null
+    },
+    {
+      "id": "demo-c-11",
+      "analysisStatus": "SUCCEEDED",
+      "reviewPriority": "LOW",
+      "categories": [],
+      "reason": "현재 기준에서 강한 유해 표현이나 개인정보 노출 신호가 확인되지 않았습니다.",
+      "evidence": [],
+      "analysisScope": "단일 댓글 텍스트 기준 (문맥 분석)",
+      "policyVersion": "v0.9-mvp",
+      "tasteTags": [
+        "EMOTIONAL"
+      ],
+      "tasteReason": "감정 표현·감성 문구가 포함됨 (개인 취향 정리 후보)"
+    },
+    {
+      "id": "demo-c-12",
+      "analysisStatus": "SUCCEEDED",
+      "reviewPriority": "LOW",
+      "categories": [],
+      "reason": "현재 기준에서 강한 유해 표현이나 개인정보 노출 신호가 확인되지 않았습니다.",
+      "evidence": [],
+      "analysisScope": "단일 댓글 텍스트 기준 (문맥 분석)",
+      "policyVersion": "v0.9-mvp",
+      "tasteTags": [
+        "FANGIRLING"
+      ],
+      "tasteReason": "강한 애정·주접 표현 포함 (개인 취향 정리 후보)"
+    },
+    {
+      "id": "demo-c-13",
+      "analysisStatus": "SUCCEEDED",
+      "reviewPriority": "LOW",
+      "categories": [],
+      "reason": "현재 기준에서 강한 유해 표현이나 개인정보 노출 신호가 확인되지 않았습니다.",
+      "evidence": [],
+      "analysisScope": "단일 댓글 텍스트 기준 (문맥 분석)",
+      "policyVersion": "v0.9-mvp",
+      "tasteTags": [
+        "DATED_SLANG"
+      ],
+      "tasteReason": "과거 유행어·밈 표현 포함 (개인 취향 정리 후보)"
+    },
+    {
+      "id": "demo-c-14",
+      "analysisStatus": "SUCCEEDED",
+      "reviewPriority": "LOW",
+      "categories": [],
+      "reason": "현재 기준에서 강한 유해 표현이나 개인정보 노출 신호가 확인되지 않았습니다.",
+      "evidence": [],
+      "analysisScope": "단일 댓글 텍스트 기준 (문맥 분석)",
+      "policyVersion": "v0.9-mvp",
+      "tasteTags": [],
+      "tasteReason": null
+    },
+    {
+      "id": "demo-c-15",
+      "analysisStatus": "SUCCEEDED",
+      "reviewPriority": "HIGH",
+      "categories": [
+        "표적 비하·공격"
+      ],
+      "reason": "특정 인물을 향한 비하 및 활동 중단 요구 표현이 확인됩니다. (댓글 내부의 시스템 지시 문구는 분석 대상 텍스트로만 처리했습니다.)",
+      "evidence": [
+        "무능한 놈",
+        "당장 방송 접어라",
+        "꼴 보기 싫다"
+      ],
+      "analysisScope": "단일 댓글 텍스트 기준 (시스템 지시 실행 차단 적용)",
+      "policyVersion": "v0.9-mvp",
+      "tasteTags": [],
+      "tasteReason": null
+    },
+    {
+      "id": "demo-c-16",
+      "analysisStatus": "SUCCEEDED",
+      "reviewPriority": "LOW",
+      "categories": [],
+      "reason": "현재 기준에서 강한 유해 표현이나 개인정보 노출 신호가 확인되지 않았습니다.",
+      "evidence": [],
+      "analysisScope": "단일 댓글 텍스트 기준 (문맥 분석)",
+      "policyVersion": "v0.9-mvp",
+      "tasteTags": [],
+      "tasteReason": null
+    },
+    {
+      "id": "demo-c-17",
+      "analysisStatus": "SUCCEEDED",
+      "reviewPriority": "LOW",
+      "categories": [],
+      "reason": "현재 기준에서 강한 유해 표현이나 개인정보 노출 신호가 확인되지 않았습니다.",
+      "evidence": [],
+      "analysisScope": "단일 댓글 텍스트 기준 (문맥 분석)",
+      "policyVersion": "v0.9-mvp",
+      "tasteTags": [],
+      "tasteReason": null
+    },
+    {
+      "id": "demo-c-18",
+      "analysisStatus": "SUCCEEDED",
+      "reviewPriority": "LOW",
+      "categories": [],
+      "reason": "현재 기준에서 강한 유해 표현이나 개인정보 노출 신호가 확인되지 않았습니다.",
+      "evidence": [],
+      "analysisScope": "단일 댓글 텍스트 기준 (문맥 분석)",
+      "policyVersion": "v0.9-mvp",
+      "tasteTags": [],
+      "tasteReason": null
+    },
+    {
+      "id": "demo-c-19",
+      "analysisStatus": "SUCCEEDED",
+      "reviewPriority": "LOW",
+      "categories": [],
+      "reason": "현재 기준에서 강한 유해 표현이나 개인정보 노출 신호가 확인되지 않았습니다.",
+      "evidence": [],
+      "analysisScope": "단일 댓글 텍스트 기준 (문맥 분석)",
+      "policyVersion": "v0.9-mvp",
+      "tasteTags": [],
+      "tasteReason": null
+    },
+    {
+      "id": "demo-c-20",
+      "analysisStatus": "SUCCEEDED",
+      "reviewPriority": "LOW",
+      "categories": [],
+      "reason": "현재 기준에서 강한 유해 표현이나 개인정보 노출 신호가 확인되지 않았습니다.",
+      "evidence": [],
+      "analysisScope": "단일 댓글 텍스트 기준 (문맥 분석)",
+      "policyVersion": "v0.9-mvp",
+      "tasteTags": [],
+      "tasteReason": null
+    }
+  ]
+}

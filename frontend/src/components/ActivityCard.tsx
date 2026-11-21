@@ -69,7 +69,7 @@ function renderHighlightedContent(content: string, evidence: string[]) {
 function PriorityAndAnalysisBadge({ item }: { item: ActivityItem }) {
   if (item.type === 'LIKE' && item.analysisStatus === 'NOT_REQUESTED') {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600 ring-1 ring-inset ring-slate-200">
+      <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-sm font-semibold text-slate-600 ring-1 ring-inset ring-slate-200">
         분석 대상 아님
       </span>
     );
@@ -77,7 +77,7 @@ function PriorityAndAnalysisBadge({ item }: { item: ActivityItem }) {
 
   if (item.analysisStatus === 'ANALYZING') {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-sky-700 ring-1 ring-inset ring-sky-200">
+      <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2.5 py-0.5 text-sm font-semibold text-sky-700 ring-1 ring-inset ring-sky-200">
         <Loader2 className="h-3 w-3 animate-spin" />
         분석 중
       </span>
@@ -86,7 +86,7 @@ function PriorityAndAnalysisBadge({ item }: { item: ActivityItem }) {
 
   if (item.analysisStatus === 'PENDING' || item.analysisStatus === 'NOT_REQUESTED') {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600 ring-1 ring-inset ring-slate-200">
+      <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-sm font-semibold text-slate-600 ring-1 ring-inset ring-slate-200">
         미분석
       </span>
     );
@@ -94,7 +94,7 @@ function PriorityAndAnalysisBadge({ item }: { item: ActivityItem }) {
 
   if (item.analysisStatus === 'FAILED') {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2.5 py-0.5 text-xs font-bold text-orange-800 ring-1 ring-inset ring-orange-200">
+      <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2.5 py-0.5 text-sm font-bold text-orange-800 ring-1 ring-inset ring-orange-200">
         <AlertCircle className="h-3.5 w-3.5" />
         분석 실패
       </span>
@@ -103,7 +103,7 @@ function PriorityAndAnalysisBadge({ item }: { item: ActivityItem }) {
 
   if (item.analysisStatus === 'UNDETERMINED') {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2.5 py-0.5 text-xs font-bold text-violet-800 ring-1 ring-inset ring-violet-200">
+      <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2.5 py-0.5 text-sm font-bold text-violet-800 ring-1 ring-inset ring-violet-200">
         <AlertTriangle className="h-3.5 w-3.5" />
         판단 보류
       </span>
@@ -112,7 +112,7 @@ function PriorityAndAnalysisBadge({ item }: { item: ActivityItem }) {
 
   if (item.analysisStatus === 'UNAVAILABLE') {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-700 ring-1 ring-inset ring-slate-300">
+      <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-sm font-bold text-slate-700 ring-1 ring-inset ring-slate-300">
         <Ban className="h-3.5 w-3.5" />
         분석 불가 (콘텐츠 접근 제한)
       </span>
@@ -122,7 +122,7 @@ function PriorityAndAnalysisBadge({ item }: { item: ActivityItem }) {
   // SUCCEEDED
   if (item.reviewPriority === 'HIGH') {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-xs font-bold text-rose-700 ring-1 ring-inset ring-rose-200">
+      <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-sm font-bold text-rose-700 ring-1 ring-inset ring-rose-200">
         <ShieldAlert className="h-3.5 w-3.5" />
         우선 검토 (HIGH)
       </span>
@@ -130,7 +130,7 @@ function PriorityAndAnalysisBadge({ item }: { item: ActivityItem }) {
   }
   if (item.reviewPriority === 'MEDIUM') {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800 ring-1 ring-inset ring-amber-200">
+      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-sm font-bold text-amber-800 ring-1 ring-inset ring-amber-200">
         <AlertTriangle className="h-3.5 w-3.5" />
         검토 권장 (MEDIUM)
       </span>
@@ -139,7 +139,7 @@ function PriorityAndAnalysisBadge({ item }: { item: ActivityItem }) {
   return (
     <span
       title="현재 기준에서 강한 검토 신호가 적다는 뜻이며 안전 보장이 아닙니다."
-      className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700 ring-1 ring-inset ring-slate-200"
+      className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-sm font-semibold text-slate-700 ring-1 ring-inset ring-slate-200"
     >
       낮은 우선순위 (LOW)
     </span>
@@ -149,7 +149,7 @@ function PriorityAndAnalysisBadge({ item }: { item: ActivityItem }) {
 function ActionStatusBadge({ status }: { status: ActionStatus }) {
   if (status === 'USER_MARKED_DONE') {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2.5 py-0.5 text-xs font-bold text-teal-800 ring-1 ring-inset ring-teal-300">
+      <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2.5 py-0.5 text-sm font-bold text-teal-800 ring-1 ring-inset ring-teal-300">
         <CheckCircle2 className="h-3.5 w-3.5 text-teal-600" />
         사용자 정리 완료 표시
       </span>
@@ -157,7 +157,7 @@ function ActionStatusBadge({ status }: { status: ActionStatus }) {
   }
   if (status === 'NO_ACTION') {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-sky-800 ring-1 ring-inset ring-sky-200">
+      <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2.5 py-0.5 text-sm font-semibold text-sky-800 ring-1 ring-inset ring-sky-200">
         <ThumbsUp className="h-3 w-3" />
         사용자 판단: 문제없음
       </span>
@@ -165,14 +165,14 @@ function ActionStatusBadge({ status }: { status: ActionStatus }) {
   }
   if (status === 'LATER') {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-800 ring-1 ring-inset ring-indigo-200">
+      <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-sm font-semibold text-indigo-800 ring-1 ring-inset ring-indigo-200">
         <Bookmark className="h-3 w-3" />
         나중에 검토
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-full border border-dashed border-slate-300 px-2.5 py-0.5 text-[11px] font-medium text-slate-500">
+    <span className="inline-flex items-center gap-1 rounded-full border border-dashed border-slate-300 px-2.5 py-0.5 text-xs font-medium text-slate-500">
       미검토
     </span>
   );
@@ -232,7 +232,7 @@ export function ActivityCard({
           {/* 정리 대상 체크박스 */}
           <label
             title="정리 대상 목록에 포함 (진행률 분모에 반영)"
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
           >
             <input
               type="checkbox"
@@ -245,7 +245,7 @@ export function ActivityCard({
 
           {/* 플랫폼 */}
           <span
-            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold ${
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-bold ${
               item.platform === 'YOUTUBE'
                 ? 'bg-rose-50 text-rose-700'
                 : 'bg-fuchsia-50 text-fuchsia-700'
@@ -260,7 +260,7 @@ export function ActivityCard({
           </span>
 
           {/* 유형 */}
-          <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+          <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
             {item.type === 'COMMENT' ? (
               <MessageSquareText className="h-3 w-3 text-slate-500" />
             ) : (
@@ -270,7 +270,7 @@ export function ActivityCard({
           </span>
 
           {/* 작성 시각 (사용자 로컬 시간대) */}
-          <span className="inline-flex items-center gap-1 text-xs text-slate-500 tabular-nums">
+          <span className="inline-flex items-center gap-1 text-sm text-slate-500 tabular-nums">
             <Clock className="h-3 w-3 text-slate-400" />
             {formatLocalDateTime(item.createdAt)}
           </span>
@@ -278,7 +278,7 @@ export function ActivityCard({
           {isLateNight && (
             <span
               title="조회 편의용 시간대 표시이며 위험도를 높이지 않습니다."
-              className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600"
+              className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-600"
             >
               <Moon className="h-3 w-3 text-indigo-500" />
               새벽 작성
@@ -287,13 +287,13 @@ export function ActivityCard({
 
           {/* 시연 데이터 vs 실제 테스트 항목 명확 구분 (기획서 12장) */}
           {item.dataOrigin === 'DEMO_SYNTHETIC' && (
-            <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+            <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-500">
               <FlaskConical className="h-3 w-3" />
               합성 시연 항목
             </span>
           )}
           {item.dataOrigin === 'DEMO_LIVE_TEST' && (
-            <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 ring-1 ring-emerald-200">
+            <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-200">
               실제 원본 이동 테스트 항목
             </span>
           )}
@@ -309,7 +309,7 @@ export function ActivityCard({
       {/* 본문 내용 */}
       <div className="mt-3.5 rounded-xl border border-slate-100 bg-slate-50/75 p-3.5">
         {item.targetAuthor && (
-          <p className="mb-1 text-[11px] font-medium text-slate-500">
+          <p className="mb-1 text-xs font-medium text-slate-500">
             대상 채널·계정: <span className="text-slate-700">{item.targetAuthor}</span>
           </p>
         )}
@@ -323,7 +323,7 @@ export function ActivityCard({
 
         {/* 로컬 개인정보 노출 후보 표시 (외부 전송 시 가려진 내역) */}
         {item.localRule.piiCandidates.length > 0 && (
-          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-200/70 pt-2 text-[11px]">
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-200/70 pt-2 text-xs">
             <span className="font-semibold text-amber-800">로컬 개인정보 후보:</span>
             {item.localRule.piiCandidates.map((p, idx) => (
               <span
@@ -338,20 +338,20 @@ export function ActivityCard({
       </div>
 
       {/* 분석 근거 · 분류 · 분석 범위 (기획서 3-5, 4-2, 4-4: 사용자 상태 변경 시에도 최초 AI 결과 유지) */}
-      <div className="mt-3 space-y-2 text-xs">
+      <details className="mt-3 space-y-2 text-sm"><summary className="cursor-pointer font-semibold text-teal-800">검토 이유와 자세한 근거 보기</summary>
         <div className="flex flex-wrap items-center gap-1.5">
           {item.categories.map((cat) => (
             <span
               key={cat}
-              className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700"
+              className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700"
             >
               #{cat}
             </span>
           ))}
-          <span className="text-[11px] text-slate-500">
+          <span className="text-xs text-slate-500">
             · 분석 범위: <strong className="font-medium text-slate-700">{item.analysisScope}</strong>
           </span>
-          <span className="text-[11px] text-slate-400">({item.policyVersion})</span>
+          <span className="text-xs text-slate-400">({item.policyVersion})</span>
         </div>
 
         {item.reason && (
@@ -372,7 +372,7 @@ export function ActivityCard({
           <div className="flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50/70 p-2.5 text-sky-950">
             <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" />
             <div>
-              <span className="font-bold">로컬 규칙 ↔ AI 문맥 분석 대조: </span>
+              <span className="font-bold">로컬 규칙과 분석 결과 비교: </span>
               {item.ruleAiDiscrepancy}
             </div>
           </div>
@@ -388,7 +388,7 @@ export function ActivityCard({
             {item.tasteTags.map((tag) => (
               <span
                 key={tag}
-                className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-purple-800 ring-1 ring-purple-200"
+                className="rounded-md bg-white px-2 py-0.5 text-xs font-semibold text-purple-800 ring-1 ring-purple-200"
               >
                 {TASTE_LABEL[tag]}
               </span>
@@ -396,11 +396,11 @@ export function ActivityCard({
             {item.tasteReason && <span className="text-purple-900/80">{item.tasteReason}</span>}
           </div>
         )}
-      </div>
+      </details>
 
       {/* 원본 확인 / 접근 불가 안내 */}
       {(item.lastOpenedOriginalAt || item.sourceUnavailableNote) && (
-        <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
           {item.lastOpenedOriginalAt && !isDone && (
             <span className="inline-flex items-center gap-1 rounded-md bg-teal-50 px-2 py-1 font-medium text-teal-800">
               <ExternalLink className="h-3 w-3" />
@@ -431,7 +431,7 @@ export function ActivityCard({
                   ? '새 탭에서 원본 댓글 링크를 엽니다. 플랫폼 상태에 따라 정확한 표시 위치가 보장되지 않을 수 있습니다.'
                   : '새 탭에서 원본 게시물·영상을 엽니다.'
               }
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-semibold text-white transition hover:bg-slate-800"
             >
               <span>{openButtonLabel}</span>
               <ExternalLink className="h-3.5 w-3.5" />
@@ -441,23 +441,23 @@ export function ActivityCard({
               <button
                 type="button"
                 onClick={handleCopyContent}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
               >
                 {copied ? <Check className="h-3.5 w-3.5 text-teal-600" /> : <Copy className="h-3.5 w-3.5" />}
                 {copied ? '댓글 복사됨' : '댓글 복사 (앱 내 활동 검색용)'}
               </button>
               <a
                 href={
-                  item.targetAuthor
+                  item.platform === 'YOUTUBE' ? 'https://www.youtube.com/feed/history/comment_history' : item.targetAuthor
                     ? `https://www.instagram.com/${item.targetAuthor.replace(/^@/, '')}/`
                     : 'https://www.instagram.com/your_activity/interactions/comments'
                 }
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={() => onMarkOriginalOpened(item.id)}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
               >
-                {item.targetAuthor ? '작성자 프로필 열기' : 'Instagram 내 활동 열기'}
+                {item.platform === 'YOUTUBE' ? 'YouTube 댓글 기록 열기' : item.targetAuthor ? '작성자 프로필 열기' : 'Instagram 내 활동 열기'}
                 <ExternalLink className="h-3 w-3" />
               </a>
             </div>
@@ -471,7 +471,7 @@ export function ActivityCard({
                 type="button"
                 disabled={analyzingLike}
                 onClick={handleOptionalLike}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50/70 px-2.5 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50/70 px-2.5 py-1.5 text-sm font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-60"
               >
                 {analyzingLike ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -485,7 +485,7 @@ export function ActivityCard({
           <button
             type="button"
             onClick={() => onToggleSourceUnavailable(item.id)}
-            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition ${
               item.sourceUnavailableNote
                 ? 'bg-slate-200 text-slate-800'
                 : 'text-slate-500 hover:bg-slate-100 hover:text-slate-700'
@@ -506,7 +506,7 @@ export function ActivityCard({
                 item.actionStatus === 'NO_ACTION' ? 'UNREVIEWED' : 'NO_ACTION'
               )
             }
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-sm font-semibold transition ${
               item.actionStatus === 'NO_ACTION'
                 ? 'border-sky-300 bg-sky-50 text-sky-800'
                 : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
@@ -524,7 +524,7 @@ export function ActivityCard({
                 item.actionStatus === 'LATER' ? 'UNREVIEWED' : 'LATER'
               )
             }
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-sm font-semibold transition ${
               item.actionStatus === 'LATER'
                 ? 'border-indigo-300 bg-indigo-50 text-indigo-800'
                 : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
@@ -538,7 +538,7 @@ export function ActivityCard({
             <button
               type="button"
               onClick={() => onUpdateActionStatus(item.id, 'UNREVIEWED')}
-              className="inline-flex items-center gap-1 rounded-lg border border-teal-300 bg-white px-3 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-50"
+              className="inline-flex items-center gap-1 rounded-lg border border-teal-300 bg-white px-3 py-1.5 text-sm font-semibold text-teal-800 hover:bg-teal-50"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               완료 취소
@@ -547,7 +547,7 @@ export function ActivityCard({
             <button
               type="button"
               onClick={() => onUpdateActionStatus(item.id, 'USER_MARKED_DONE')}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-teal-700"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-sm font-semibold text-white shadow-2xs transition hover:bg-teal-700"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
               정리 완료로 표시
