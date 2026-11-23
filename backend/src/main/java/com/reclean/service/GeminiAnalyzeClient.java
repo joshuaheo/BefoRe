@@ -14,6 +14,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -25,6 +27,7 @@ import tools.jackson.databind.json.JsonMapper;
 /** Sends only masked comment texts and IDs to Gemini; never logs raw comments or the API key. */
 @Component
 public class GeminiAnalyzeClient {
+    private static final Logger log = LoggerFactory.getLogger(GeminiAnalyzeClient.class);
     private static final int MAX_RESPONSE_CHARS = 200_000;
     private static final String SCOPE = "마스킹된 단일 댓글 텍스트 기준 (Gemini AI)";
     private static final String INSTRUCTIONS = """
@@ -75,6 +78,7 @@ public class GeminiAnalyzeClient {
 
     public List<AnalyzeItemResponse> classify(AnalyzeRequest request) {
         if (apiKey.isBlank()) {
+            log.warn("Gemini analysis failed: stage=configuration reason=missing_api_key model={}", model);
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                     "GEMINI_API_KEY가 설정되지 않았습니다. 백엔드 실행 환경을 확인하세요.");
         }
@@ -97,14 +101,22 @@ public class GeminiAnalyzeClient {
                 .build();
 
         HttpResponse<String> response;
+        int batchSize = request.items().size();
+        long startedAt = System.nanoTime();
         try {
             response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            logFailure("interrupted", batchSize, startedAt, null, null, null, null);
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "AI 요청이 중단되었습니다.");
         } catch (IOException e) {
+            logFailure("transport", batchSize, startedAt, null, e.getClass().getSimpleName(), null, null);
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                     "AI 제공사와 통신할 수 없습니다. 잠시 후 다시 시도하세요.");
+        }
+        int status = response.statusCode();
+        if (status != 200) {
+            logFailure("provider_http", batchSize, startedAt, status, null, null, null);
         }
         if (response.statusCode() == 429) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
@@ -116,15 +128,23 @@ public class GeminiAnalyzeClient {
                     "AI 제공사 응답 오류 (HTTP " + response.statusCode() + "). API 키와 모델을 확인하세요.");
         }
         if (response.body() == null || response.body().length() > MAX_RESPONSE_CHARS) {
+            logFailure("response_size", batchSize, startedAt, status, null, null, null);
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI 응답 크기가 올바르지 않습니다.");
         }
+        String stage = "response_json";
+        String finishReason = null;
+        String blockReason = null;
         try {
             JsonNode envelope = json.readTree(response.body());
+            stage = "response_content";
             JsonNode candidates = envelope.path("candidates");
+            blockReason = providerReason(envelope.path("promptFeedback").path("blockReason"));
             if (!candidates.isArray() || candidates.isEmpty()) {
                 throw invalid();
             }
-            JsonNode parts = candidates.get(0).path("content").path("parts");
+            JsonNode candidate = candidates.get(0);
+            finishReason = providerReason(candidate.path("finishReason"));
+            JsonNode parts = candidate.path("content").path("parts");
             if (!parts.isArray()) {
                 throw invalid();
             }
@@ -138,12 +158,41 @@ public class GeminiAnalyzeClient {
             if (answer.isEmpty() || answer.length() > MAX_RESPONSE_CHARS) {
                 throw invalid();
             }
+            stage = "analysis_results";
             return parseResults(answer.toString(), request);
         } catch (ResponseStatusException e) {
+            if (e instanceof InvalidAnalysisResults failure) {
+                log.warn("Gemini analysis failed: stage=analysis_results model={} batchSize={} elapsedMs={} "
+                                + "providerStatus={} finishReason={} blockReason={} check={} actualResults={}",
+                        model, batchSize, Duration.ofNanos(System.nanoTime() - startedAt).toMillis(),
+                        status, finishReason, blockReason, failure.check, failure.actualResults);
+            } else {
+                logFailure(stage, batchSize, startedAt, status, null, finishReason, blockReason);
+            }
             throw e;
         } catch (RuntimeException e) {
+            logFailure(stage, batchSize, startedAt, status, e.getClass().getSimpleName(), finishReason, blockReason);
             throw invalid();
         }
+    }
+
+    private void logFailure(String stage, int batchSize, long startedAt, Integer status,
+            String exceptionType, String finishReason, String blockReason) {
+        log.warn("Gemini analysis failed: stage={} model={} batchSize={} elapsedMs={} providerStatus={} "
+                        + "exceptionType={} finishReason={} blockReason={}",
+                stage, model, batchSize, Duration.ofNanos(System.nanoTime() - startedAt).toMillis(),
+                status, exceptionType, finishReason, blockReason);
+    }
+
+    private static String providerReason(JsonNode node) {
+        if (!node.isTextual()) {
+            return null;
+        }
+        return switch (node.asText()) {
+            case "STOP", "MAX_TOKENS", "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT",
+                    "SPII", "MALFORMED_FUNCTION_CALL", "OTHER" -> node.asText();
+            default -> "UNRECOGNIZED";
+        };
     }
 
     /** Strictly validate id mapping and categorical outputs before returning to React. */
@@ -152,35 +201,44 @@ public class GeminiAnalyzeClient {
         try {
             root = json.readTree(responseText);
         } catch (RuntimeException e) {
-            throw invalid();
+            throw new InvalidAnalysisResults("invalid_result_json");
         }
-        JsonNode results = root.path("results");
-        if (!results.isArray() || results.size() != request.items().size()) {
-            throw invalid();
+        JsonNode results = root == null ? null : root.path("results");
+        if (results == null || !results.isArray()) {
+            throw new InvalidAnalysisResults("results_not_array");
+        }
+        if (results.size() != request.items().size()) {
+            throw new InvalidAnalysisResults("result_count_mismatch", results.size());
         }
         Map<String, String> inputTexts = new HashMap<>();
         request.items().forEach(item -> inputTexts.put(item.id(), item.text()));
         if (inputTexts.size() != request.items().size()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "중복된 댓글 ID가 있습니다.");
+            throw new InvalidAnalysisResults("duplicate_request_id", null, HttpStatus.BAD_REQUEST,
+                    "중복된 댓글 ID가 있습니다.");
         }
         Set<String> seen = new HashSet<>();
         Map<String, AnalyzeItemResponse> mapped = new HashMap<>();
         for (JsonNode row : results) {
-            if (!row.isObject()) throw invalid();
+            if (!row.isObject()) throw new InvalidAnalysisResults("result_not_object");
             String id = requiredText(row, "id", 120);
-            if (!inputTexts.containsKey(id) || !seen.add(id)) throw invalid();
+            if (!inputTexts.containsKey(id)) throw new InvalidAnalysisResults("unknown_result_id");
+            if (!seen.add(id)) throw new InvalidAnalysisResults("duplicate_result_id");
             String status = requiredText(row, "analysisStatus", 30);
-            if (!status.equals("SUCCEEDED") && !status.equals("UNDETERMINED")) throw invalid();
+            if (!status.equals("SUCCEEDED") && !status.equals("UNDETERMINED")) {
+                throw new InvalidAnalysisResults("invalid_analysisStatus");
+            }
             JsonNode priorityNode = row.path("reviewPriority");
             String priority = priorityNode.isTextual() ? priorityNode.asText() : null;
             if (status.equals("SUCCEEDED") && (priority == null || !Set.of("HIGH", "MEDIUM", "LOW").contains(priority))) {
-                throw invalid();
+                throw new InvalidAnalysisResults("invalid_reviewPriority");
             }
-            if (status.equals("UNDETERMINED") && priority != null) throw invalid();
+            if (status.equals("UNDETERMINED") && priority != null) {
+                throw new InvalidAnalysisResults("invalid_reviewPriority");
+            }
             String reason = requiredText(row, "reason", 500);
-            List<String> categories = stringList(row.path("categories"), 5, 50);
+            List<String> categories = stringList(row, "categories", 5, 50);
             List<String> evidence = new ArrayList<>();
-            for (String fragment : stringList(row.path("evidence"), 5, 120)) {
+            for (String fragment : stringList(row, "evidence", 5, 120)) {
                 // Do not show model-invented evidence as a quote from the user's comment.
                 if (inputTexts.get(id).contains(fragment)) evidence.add(fragment);
             }
@@ -194,23 +252,47 @@ public class GeminiAnalyzeClient {
     private static String requiredText(JsonNode row, String field, int maxLength) {
         JsonNode node = row.path(field);
         if (!node.isTextual() || node.asText().isBlank() || node.asText().length() > maxLength) {
-            throw invalid();
+            throw new InvalidAnalysisResults("invalid_" + field);
         }
         return node.asText();
     }
 
-    private static List<String> stringList(JsonNode node, int maxItems, int maxLength) {
-        if (!node.isArray() || node.size() > maxItems) throw invalid();
+    private static List<String> stringList(JsonNode row, String field, int maxItems, int maxLength) {
+        JsonNode node = row.path(field);
+        if (!node.isArray() || node.size() > maxItems) throw new InvalidAnalysisResults("invalid_" + field);
         List<String> values = new ArrayList<>();
         for (JsonNode item : node) {
-            if (!item.isTextual() || item.asText().length() > maxLength) throw invalid();
+            if (!item.isTextual() || item.asText().length() > maxLength) {
+                throw new InvalidAnalysisResults("invalid_" + field);
+            }
             if (!item.asText().isBlank()) values.add(item.asText());
         }
         return values;
     }
 
+    private static final String INVALID_RESPONSE_MESSAGE =
+            "AI 분석 응답 형식이 올바르지 않습니다. 해당 묶음을 다시 시도하세요.";
+
     private static ResponseStatusException invalid() {
-        return new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                "AI 분석 응답 형식이 올바르지 않습니다. 해당 묶음을 다시 시도하세요.");
+        return new ResponseStatusException(HttpStatus.BAD_GATEWAY, INVALID_RESPONSE_MESSAGE);
+    }
+
+    private static final class InvalidAnalysisResults extends ResponseStatusException {
+        private final String check;
+        private final Integer actualResults;
+
+        private InvalidAnalysisResults(String check) {
+            this(check, null);
+        }
+
+        private InvalidAnalysisResults(String check, Integer actualResults) {
+            this(check, actualResults, HttpStatus.BAD_GATEWAY, INVALID_RESPONSE_MESSAGE);
+        }
+
+        private InvalidAnalysisResults(String check, Integer actualResults, HttpStatus status, String message) {
+            super(status, message);
+            this.check = check;
+            this.actualResults = actualResults;
+        }
     }
 }
