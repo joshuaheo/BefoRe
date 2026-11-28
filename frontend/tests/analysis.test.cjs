@@ -73,3 +73,21 @@ test('private completion can become a locked deletion without double counting', 
   assert.equal(targets.filter(item => item.actionStatus === 'USER_MARKED_DONE').length, 1);
   assert.equal(deleted.sourceCleanupAction, 'DELETED');
 });
+
+const { isEmbarrassingCandidate } = require('../src/utils/activityFilters.ts');
+test('embarrassing tab uses successful category classifications including HIGH priority', () => {
+  const item = { ...buildDemoDataset('compact').items[0], analysisStatus: 'SUCCEEDED', categories: ['흑역사 후보'], reviewPriority: 'MEDIUM' };
+  assert(isEmbarrassingCandidate(item));
+  assert(isEmbarrassingCandidate({ ...item, reviewPriority: 'HIGH' }));
+  assert(isEmbarrassingCandidate({ ...item, actionStatus: 'USER_MARKED_DONE' }));
+  assert(isEmbarrassingCandidate({ ...item, categories: [' 흑역사 후보 '] }));
+  assert(!isEmbarrassingCandidate({ ...item, type: 'LIKE' }));
+  for (const analysisStatus of ['FAILED', 'PENDING', 'ANALYZING', 'UNDETERMINED', 'NOT_REQUESTED']) {
+    assert(!isEmbarrassingCandidate({ ...item, analysisStatus }));
+  }
+});
+test('taste-only tags, keywords in content and MEDIUM alone do not populate embarrassing tab', () => {
+  const item = { ...buildDemoDataset('compact').items[0], analysisStatus: 'SUCCEEDED', reviewPriority: 'MEDIUM', categories: [], tasteTags: ['EMOTIONAL'], content: '흑역사 후보라는 단어를 언급한 일반 댓글' };
+  assert(!isEmbarrassingCandidate(item));
+  assert(!isEmbarrassingCandidate({ ...item, categories: ['문맥 확인 권장'] }));
+});

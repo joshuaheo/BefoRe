@@ -1,3 +1,4 @@
+import { isEmbarrassingCandidate } from '../utils/activityFilters';
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
@@ -50,7 +51,7 @@ interface DashboardStepProps {
   onGoToScope: () => void;
 }
 
-type MainTab = 'COMMENTS' | 'LIKES' | 'DONE';
+type MainTab = 'COMMENTS' | 'EMBARRASSING' | 'LIKES' | 'DONE';
 type PriorityFilter = 'ALL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'NULL_STATUS';
 
 export function DashboardStep({
@@ -125,6 +126,7 @@ export function DashboardStep({
 
     return {
       totalComments: comments.length,
+      embarrassingCount: comments.filter(isEmbarrassingCandidate).length,
       totalLikes: likes.length,
       succeededCount: succeeded.length,
       undeterminedCount: undetermined.length,
@@ -151,6 +153,7 @@ export function DashboardStep({
 
     const base = items.filter((item) => {
       if (mainTab === 'COMMENTS' && item.type !== 'COMMENT') return false;
+      if (mainTab === 'EMBARRASSING' && !isEmbarrassingCandidate(item)) return false;
       if (mainTab === 'LIKES' && item.type !== 'LIKE') return false;
       if (mainTab === 'DONE' && item.actionStatus !== 'USER_MARKED_DONE') return false;
 
@@ -470,7 +473,7 @@ export function DashboardStep({
         />
       ) : (
         <>
-          {/* 메인 탭: 댓글 검토 / 좋아요 정리(분석 대상 아님) / 완료 항목 모아보기 */}
+          {/* 메인 탭: 댓글 검토 / 흑역사 후보 / 좋아요 정리 / 완료 항목 모아보기 */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -486,6 +489,28 @@ export function DashboardStep({
                 댓글 검토
                 <span className="rounded-full bg-white/20 px-1.5 py-0.5 text-xs tabular-nums">
                   {stats.totalComments}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={mainTab === 'EMBARRASSING'}
+                onClick={() => {
+                  setMainTab('EMBARRASSING');
+                  setPriorityFilter('ALL');
+                  setAnalysisStatusFilter('ALL');
+                  setTasteFilterEnabled(false);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold transition ${
+                  mainTab === 'EMBARRASSING'
+                    ? 'bg-purple-700 text-white shadow-xs'
+                    : 'border border-purple-200 bg-white text-purple-800 hover:bg-purple-50'
+                }`}
+              >
+                <Sparkles className="h-4 w-4" />
+                흑역사 후보
+                <span className="rounded-full bg-purple-100 px-1.5 py-0.5 text-xs text-purple-900 tabular-nums">
+                  {stats.embarrassingCount}
                 </span>
               </button>
 
@@ -535,6 +560,15 @@ export function DashboardStep({
               {userTimeZone}
             </span>
           </div>
+
+          {mainTab === 'EMBARRASSING' && (
+            <div className="flex items-start gap-2.5 rounded-2xl border border-purple-200 bg-purple-50 p-4 text-sm text-purple-950">
+              <Sparkles className="mt-0.5 h-4 w-4 shrink-0" />
+              <div><p className="font-bold">흑역사 후보 목록 · {stats.embarrassingCount}건</p>
+                <p className="mt-1">분석 결과에서 ‘흑역사 후보’로 분류된 댓글만 모았습니다. 개인 취향 필터와는 별개이며, 유해성이나 삭제 필요성을 확정하는 표시는 아닙니다.</p>
+              </div>
+            </div>
+          )}
 
           {/* 좋아요 탭 안내 배너 (기획서 5장) */}
           {mainTab === 'LIKES' && (
@@ -725,12 +759,14 @@ export function DashboardStep({
             <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center">
               <Filter className="mx-auto h-9 w-9 text-slate-300" />
               <h3 className="mt-3 text-sm font-bold text-slate-900">
-                조건에 맞는 활동 항목이 없습니다
+                {mainTab === 'EMBARRASSING' ? (stats.embarrassingCount === 0 ? '흑역사 후보로 분류된 댓글이 없습니다' : '조건에 맞는 흑역사 후보가 없습니다') : '조건에 맞는 활동 항목이 없습니다'}
               </h3>
               <p className="mt-1 text-sm text-slate-500">
                 {mainTab === 'DONE'
                   ? '아직 ‘정리 완료로 표시’한 항목이 없습니다. 원본에서 정리한 뒤 완료를 체크해 보세요.'
-                  : '검색어나 필터 조건을 변경하거나 초기화해 보세요.'}
+                  : mainTab === 'EMBARRASSING' && stats.embarrassingCount === 0
+                    ? '분석 결과에 ‘흑역사 후보’ 분류가 있는 댓글이 이곳에 표시됩니다.'
+                    : '검색어나 필터 조건을 변경하거나 초기화해 보세요.'}
               </p>
               {mainTab !== 'DONE' && (
                 <button
