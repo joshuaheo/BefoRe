@@ -44,3 +44,32 @@ test('cancelled batches reject, and failed batches can be retried',async()=>{
   const retry=await analyzeBatch({items,mode:'PROTOTYPE_AI',signal:new AbortController().signal});
   assert.equal(retry.results.length,2);
 });
+
+const { recordSourceCleanup, updateCleanupStatus } = require('../src/utils/cleanupState.ts');
+test('deleted source completion cannot be cancelled or downgraded', () => {
+  const item = buildDemoDataset('compact').items[0];
+  const deleted = recordSourceCleanup(item, 'DELETED');
+  assert.equal(deleted.actionStatus, 'USER_MARKED_DONE');
+  assert.equal(deleted.selectedForCleanup, true);
+  for (const status of ['UNREVIEWED', 'LATER', 'NO_ACTION']) assert.strictEqual(updateCleanupStatus(deleted, status), deleted);
+  assert.strictEqual(recordSourceCleanup(deleted, 'PRIVATE'), deleted);
+  assert.equal(item.actionStatus, 'UNREVIEWED');
+  assert.equal(deleted.analysisStatus, item.analysisStatus);
+});
+test('private completion can be cancelled and completed again', () => {
+  const item = buildDemoDataset('compact').items[0];
+  const privateItem = recordSourceCleanup(item, 'PRIVATE');
+  assert.equal(privateItem.actionStatus, 'USER_MARKED_DONE');
+  const cancelled = updateCleanupStatus(privateItem, 'UNREVIEWED');
+  assert.equal(cancelled.actionStatus, 'UNREVIEWED');
+  assert.equal(cancelled.sourceCleanupAction, undefined);
+  assert.equal(cancelled.sourceUnavailableNote, false);
+  assert.equal(recordSourceCleanup(cancelled, 'PRIVATE').actionStatus, 'USER_MARKED_DONE');
+});
+test('private completion can become a locked deletion without double counting', () => {
+  const item = buildDemoDataset('compact').items[0];
+  const deleted = recordSourceCleanup(recordSourceCleanup(item, 'PRIVATE'), 'DELETED');
+  const targets = [deleted].filter(item => item.selectedForCleanup);
+  assert.equal(targets.filter(item => item.actionStatus === 'USER_MARKED_DONE').length, 1);
+  assert.equal(deleted.sourceCleanupAction, 'DELETED');
+});

@@ -123,7 +123,7 @@ export function TransparencyDrawer({ open, onClose }: TransparencyDrawerProps) {
               <h3>원본 이동 및 수동 정리의 의미</h3>
             </div>
             <p className="text-xs leading-relaxed text-slate-600">
-              Re:Clean은 외부 사이트를 자동 조작하거나 댓글을 대신 삭제하지 않습니다. ‘정리 완료’는 사용자가 원본 플랫폼에서 직접 처리했다고 표시한 상태이며, 실제 삭제 여부를 서비스가 검증했다는 뜻은 아닙니다. 완료 표시는 언제든 취소할 수 있습니다.
+              Re:Clean은 외부 사이트를 자동 조작하거나 댓글을 대신 삭제하지 않습니다. ‘정리 완료’는 사용자가 원본 플랫폼에서 직접 처리했다고 표시한 상태이며, 실제 삭제 여부를 서비스가 검증했다는 뜻은 아닙니다. 비공개 및 일반 완료 표시는 취소할 수 있지만, 원본 삭제로 기록한 완료 표시는 취소할 수 없습니다.
             </p>
           </section>
         </div>

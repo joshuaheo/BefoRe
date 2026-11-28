@@ -32,7 +32,7 @@ interface ActivityCardProps {
   onUpdateActionStatus: (id: string, status: ActionStatus) => void;
   onToggleSelectedForCleanup: (id: string) => void;
   onMarkOriginalOpened: (id: string) => void;
-  onToggleSourceUnavailable: (id: string) => void;
+  onRecordSourceCleanup: (id: string, action: 'DELETED' | 'PRIVATE') => void;
   onRequestOptionalLikeAnalysis?: (id: string) => Promise<void>;
 }
 
@@ -184,9 +184,10 @@ export function ActivityCard({
   onUpdateActionStatus,
   onToggleSelectedForCleanup,
   onMarkOriginalOpened,
-  onToggleSourceUnavailable,
+  onRecordSourceCleanup,
   onRequestOptionalLikeAnalysis,
 }: ActivityCardProps) {
+  const isDeleted = item.sourceCleanupAction === 'DELETED';
   const [copied, setCopied] = useState(false);
   const [analyzingLike, setAnalyzingLike] = useState(false);
   const isLateNight = isLateNightLocal(item.createdAt);
@@ -237,6 +238,7 @@ export function ActivityCard({
             <input
               type="checkbox"
               checked={item.selectedForCleanup}
+              disabled={isDeleted}
               onChange={() => onToggleSelectedForCleanup(item.id)}
               className="h-3.5 w-3.5 rounded accent-teal-600"
             />
@@ -410,7 +412,7 @@ export function ActivityCard({
           {item.sourceUnavailableNote && (
             <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 font-semibold text-slate-700">
               <Ban className="h-3 w-3 text-slate-500" />
-              {isDone ? '원본 삭제·비공개로 확인 · 정리 완료' : '원본 삭제·비공개·접근 제한으로 기록됨'}
+              {isDeleted ? '원본 삭제 완료 · 취소 불가' : item.sourceCleanupAction === 'PRIVATE' ? '비공개 완료' : '원본 삭제·비공개·접근 제한으로 기록됨'}
             </span>
           )}
         </div>
@@ -482,17 +484,15 @@ export function ActivityCard({
               </button>
             )}
 
-          <button
-            type="button"
-            onClick={() => onToggleSourceUnavailable(item.id)}
-            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition ${
-              item.sourceUnavailableNote
-                ? 'bg-slate-200 text-slate-800'
-                : 'text-slate-500 hover:bg-slate-100 hover:text-slate-700'
-            }`}
-          >
-            <Ban className="h-3 w-3" />
-            {item.sourceUnavailableNote ? '삭제·비공개 완료 기록 해제' : '원본 삭제·비공개'}
+          <button type="button" disabled={isDeleted}
+            onClick={() => onRecordSourceCleanup(item.id, 'DELETED')}
+            className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800 disabled:opacity-50">
+            {isDeleted ? '원본 삭제 완료' : '원본 삭제'}
+          </button>
+          <button type="button" disabled={isDeleted || item.sourceCleanupAction === 'PRIVATE'}
+            onClick={() => onRecordSourceCleanup(item.id, 'PRIVATE')}
+            className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50">
+            {item.sourceCleanupAction === 'PRIVATE' ? '비공개 완료' : '비공개'}
           </button>
         </div>
 
@@ -500,6 +500,7 @@ export function ActivityCard({
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
+            disabled={isDeleted}
             onClick={() =>
               onUpdateActionStatus(
                 item.id,
@@ -518,6 +519,7 @@ export function ActivityCard({
 
           <button
             type="button"
+            disabled={isDeleted}
             onClick={() =>
               onUpdateActionStatus(
                 item.id,
@@ -534,7 +536,9 @@ export function ActivityCard({
             나중에 검토
           </button>
 
-          {isDone ? (
+          {isDeleted ? (
+            <span className="rounded-lg bg-teal-50 px-3 py-2 text-sm font-semibold text-teal-900">원본 삭제 완료 · 취소 불가</span>
+          ) : isDone ? (
             <button
               type="button"
               onClick={() => onUpdateActionStatus(item.id, 'UNREVIEWED')}

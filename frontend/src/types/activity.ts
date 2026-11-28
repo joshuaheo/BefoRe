@@ -100,6 +100,8 @@ export interface ActivityItem {
   actionStatus: ActionStatus;
   /** 원본이 삭제·비공개·접근 제한되어 사용자가 기록한 상태 */
   sourceUnavailableNote?: boolean;
+  /** User-recorded source handling; deletion completion cannot be undone in this session. */
+  sourceCleanupAction?: 'DELETED' | 'PRIVATE';
   /** 사용자가 원본 새 탭을 열어본 시각 (열기만으로 완료 처리하지 않음) */
   lastOpenedOriginalAt?: string | null;
   /** 정리 대상 체크 여부 (진행률 분모 계산용) */

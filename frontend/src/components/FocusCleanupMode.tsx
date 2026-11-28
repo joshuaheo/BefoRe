@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  Ban,
   Bookmark,
   CheckCircle2,
   ExternalLink,
@@ -17,7 +16,7 @@ interface FocusCleanupModeProps {
   queueItems: ActivityItem[];
   onUpdateActionStatus: (id: string, status: ActionStatus) => void;
   onMarkOriginalOpened: (id: string) => void;
-  onToggleSourceUnavailable: (id: string) => void;
+  onRecordSourceCleanup: (id: string, action: 'DELETED' | 'PRIVATE') => void;
   onExitFocusMode: () => void;
 }
 
@@ -30,7 +29,7 @@ export function FocusCleanupMode({
   queueItems,
   onUpdateActionStatus,
   onMarkOriginalOpened,
-  onToggleSourceUnavailable,
+  onRecordSourceCleanup,
   onExitFocusMode,
 }: FocusCleanupModeProps) {
   const [activeId, setActiveId] = useState<string | null>(() => {
@@ -51,6 +50,7 @@ export function FocusCleanupMode({
 
   const activeIdx = queueItems.findIndex((i) => i.id === activeId);
   const currentItem = activeIdx >= 0 ? queueItems[activeIdx] : null;
+  const isDeleted = currentItem?.sourceCleanupAction === 'DELETED';
   const doneCount = queueItems.filter((i) => i.actionStatus === 'USER_MARKED_DONE').length;
 
   const moveToNextUnreviewed = (currentId: string) => {
@@ -240,10 +240,10 @@ export function FocusCleanupMode({
               {/* Step 1: 원본 열기 */}
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
                 <p className="text-xs font-bold text-slate-800">
-                  Step 1. 새 탭에서 원본으로 이동해 직접 삭제·좋아요 취소
+                  Step 1. 원본 댓글 열기 / 원본 삭제 / 비공개
                 </p>
                 <p className="mt-1 text-[11px] text-slate-500">
-                  원본을 여는 것만으로 완료 처리되지 않습니다. 실제 삭제는 해당 플랫폼에서 직접 실행해 주세요.
+                  원본 플랫폼에서 직접 처리한 뒤 결과를 기록해 주세요. 원본 삭제는 완료 표시 취소가 불가능하며, 비공개는 취소할 수 있습니다.
                 </p>
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   {currentItem.originalUrl ? (
@@ -254,34 +254,33 @@ export function FocusCleanupMode({
                       onClick={() => onMarkOriginalOpened(currentItem.id)}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800"
                     >
-                      {currentItem.linkTargetType === 'COMMENT'
+                      {currentItem.type === 'COMMENT'
                         ? '원본 댓글 열기'
                         : '게시물·영상 열기'}
                       <ExternalLink className="h-3.5 w-3.5" />
                     </a>
                   ) : (
                     <a
-                      href="https://www.instagram.com/your_activity/interactions/comments"
+                      href={currentItem.platform === 'YOUTUBE' ? 'https://www.youtube.com/feed/history/comment_history' : 'https://www.instagram.com/your_activity/interactions/comments'}
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={() => onMarkOriginalOpened(currentItem.id)}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800"
                     >
-                      Instagram 내 활동에서 찾기
+                      원본 댓글 열기
                       <ExternalLink className="h-3.5 w-3.5" />
                     </a>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!currentItem.sourceUnavailableNote) onToggleSourceUnavailable(currentItem.id); else onUpdateActionStatus(currentItem.id, "USER_MARKED_DONE");
-                      moveToNextUnreviewed(currentItem.id);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                  >
-                    <Ban className="h-3.5 w-3.5" />
-                    {currentItem.sourceUnavailableNote && currentItem.actionStatus === 'USER_MARKED_DONE' ? '원본 삭제·비공개 완료 · 다음' : '원본 삭제·비공개 완료 후 다음'}
+                  <button type="button" disabled={isDeleted}
+                    onClick={() => { onRecordSourceCleanup(currentItem.id, 'DELETED'); moveToNextUnreviewed(currentItem.id); }}
+                    className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-semibold text-rose-800 disabled:opacity-50">
+                    {isDeleted ? '원본 삭제 완료' : '원본 삭제'}
+                  </button>
+                  <button type="button" disabled={isDeleted || currentItem.sourceCleanupAction === 'PRIVATE'}
+                    onClick={() => { onRecordSourceCleanup(currentItem.id, 'PRIVATE'); moveToNextUnreviewed(currentItem.id); }}
+                    className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 disabled:opacity-50">
+                    {currentItem.sourceCleanupAction === 'PRIVATE' ? '비공개 완료' : '비공개'}
                   </button>
                 </div>
               </div>
@@ -293,7 +292,9 @@ export function FocusCleanupMode({
                 Step 2. 처리 결과 기록 (선택 시 다음 미검토 항목으로 이동)
               </p>
               <div className="flex flex-wrap items-center gap-2">
-                {currentItem.actionStatus === 'USER_MARKED_DONE' ? (
+                {isDeleted ? (
+                  <span className="rounded-xl bg-teal-50 px-4 py-2.5 text-sm font-bold text-teal-900">원본 삭제 완료 · 취소 불가</span>
+                ) : currentItem.actionStatus === 'USER_MARKED_DONE' ? (
                   <button
                     type="button"
                     onClick={() => onUpdateActionStatus(currentItem.id, 'UNREVIEWED')}
@@ -315,6 +316,7 @@ export function FocusCleanupMode({
 
                 <button
                   type="button"
+                  disabled={isDeleted}
                   onClick={() => handleActionAndAdvance('NO_ACTION')}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs font-semibold text-sky-900 hover:bg-sky-100"
                 >
@@ -324,6 +326,7 @@ export function FocusCleanupMode({
 
                 <button
                   type="button"
+                  disabled={isDeleted}
                   onClick={() => handleActionAndAdvance('LATER')}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-xs font-semibold text-indigo-900 hover:bg-indigo-100"
                 >

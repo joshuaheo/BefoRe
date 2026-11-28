@@ -45,7 +45,7 @@ interface DashboardStepProps {
   onUpdateActionStatus: (id: string, status: ActionStatus) => void;
   onToggleSelectedForCleanup: (id: string) => void;
   onMarkOriginalOpened: (id: string) => void;
-  onToggleSourceUnavailable: (id: string) => void;
+  onRecordSourceCleanup: (id: string, action: 'DELETED' | 'PRIVATE') => void;
   onRequestOptionalLikeAnalysis: (id: string) => Promise<void>;
   onGoToScope: () => void;
 }
@@ -67,7 +67,7 @@ export function DashboardStep({
   onUpdateActionStatus,
   onToggleSelectedForCleanup,
   onMarkOriginalOpened,
-  onToggleSourceUnavailable,
+  onRecordSourceCleanup,
   onRequestOptionalLikeAnalysis,
   onGoToScope,
 }: DashboardStepProps) {
@@ -465,7 +465,7 @@ export function DashboardStep({
           queueItems={cleanupQueueItems}
           onUpdateActionStatus={onUpdateActionStatus}
           onMarkOriginalOpened={onMarkOriginalOpened}
-          onToggleSourceUnavailable={onToggleSourceUnavailable}
+          onRecordSourceCleanup={onRecordSourceCleanup}
           onExitFocusMode={() => setFocusMode(false)}
         />
       ) : (
@@ -752,7 +752,7 @@ export function DashboardStep({
                   onUpdateActionStatus={onUpdateActionStatus}
                   onToggleSelectedForCleanup={onToggleSelectedForCleanup}
                   onMarkOriginalOpened={onMarkOriginalOpened}
-                  onToggleSourceUnavailable={onToggleSourceUnavailable}
+                  onRecordSourceCleanup={onRecordSourceCleanup}
                   onRequestOptionalLikeAnalysis={onRequestOptionalLikeAnalysis}
                 />
               ))}

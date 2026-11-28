@@ -1,3 +1,4 @@
+import { recordSourceCleanup, updateCleanupStatus } from './utils/cleanupState';
 import { useCallback, useRef, useState } from 'react';
 import type {
   ActionStatus,
@@ -349,22 +350,14 @@ export function App() {
   };
 
   const handleUpdateActionStatus = (id: string, status: ActionStatus) => {
-    setItems((prev) =>
-      prev.map((item) => {
-        if (item.id !== id) return item;
-        // 정리 완료로 표시하면 진행률 분모(정리 대상)에도 자연스럽게 포함
-        const selectedForCleanup =
-          status === 'USER_MARKED_DONE' ? true : item.selectedForCleanup;
-        // 최초 AI 분석 결과는 덮어쓰지 않고 그대로 보존합니다 (기획서 4-4)
-        return { ...item, actionStatus: status, selectedForCleanup };
-      })
-    );
+    setCleanupNotice(null);
+    setItems(prev => prev.map(item => item.id === id ? updateCleanupStatus(item, status) : item));
   };
 
   const handleToggleSelectedForCleanup = (id: string) => {
     setItems((prev) =>
       prev.map((item) =>
-        item.id === id ? { ...item, selectedForCleanup: !item.selectedForCleanup } : item
+        item.id === id && item.sourceCleanupAction !== 'DELETED' ? { ...item, selectedForCleanup: !item.selectedForCleanup } : item
       )
     );
   };
@@ -378,25 +371,13 @@ export function App() {
     );
   };
 
-  const handleToggleSourceUnavailable = (id: string) => {
-    const target = itemsRef.current.find((item) => item.id === id);
-    if (!target) return;
-    setCleanupNotice(target.sourceUnavailableNote
-      ? '원본 삭제·비공개 기록과 완료 표시를 해제했습니다.'
-      : '원본 삭제·비공개 항목을 정리 완료로 표시했습니다. 진행률에 반영했습니다.');
-    setItems((prev) =>
-      prev.map((item) =>
-        item.id === id
-          ? { ...item,
-              sourceUnavailableNote: !item.sourceUnavailableNote,
-              actionStatus: item.sourceUnavailableNote
-                ? (item.actionStatus === 'USER_MARKED_DONE' ? 'UNREVIEWED' : item.actionStatus)
-                : 'USER_MARKED_DONE',
-              selectedForCleanup: item.sourceUnavailableNote ? item.selectedForCleanup : true,
-            }
-          : item
-      )
-    );
+  const handleRecordSourceCleanup = (id: string, action: 'DELETED' | 'PRIVATE') => {
+    const target = itemsRef.current.find(item => item.id === id);
+    if (!target || target.sourceCleanupAction === 'DELETED') return;
+    setCleanupNotice(action === 'DELETED'
+      ? '원본 삭제 완료로 기록했습니다. 완료 건수와 진행률에 반영되며 완료 표시를 취소할 수 없습니다.'
+      : '비공개 완료로 기록했습니다. 완료 건수와 진행률에 반영되며 완료 표시를 취소할 수 있습니다.');
+    setItems(prev => prev.map(item => item.id === id ? recordSourceCleanup(item, action) : item));
   };
 
   const handleRequestOptionalLikeAnalysis = async (id: string) => {
@@ -491,7 +472,7 @@ export function App() {
             onUpdateActionStatus={handleUpdateActionStatus}
             onToggleSelectedForCleanup={handleToggleSelectedForCleanup}
             onMarkOriginalOpened={handleMarkOriginalOpened}
-            onToggleSourceUnavailable={handleToggleSourceUnavailable}
+            onRecordSourceCleanup={handleRecordSourceCleanup}
             onRequestOptionalLikeAnalysis={handleRequestOptionalLikeAnalysis}
             onGoToScope={() => { if (!isAnalyzing) setStep('SCOPE'); }}
           />
