@@ -240,10 +240,10 @@ export function FocusCleanupMode({
               {/* Step 1: 원본 열기 */}
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
                 <p className="text-xs font-bold text-slate-800">
-                  Step 1. 원본 댓글 열기 / 원본 삭제 / 비공개
+                  Step 1. 원본 댓글 열기
                 </p>
                 <p className="mt-1 text-[11px] text-slate-500">
-                  원본 플랫폼에서 직접 처리한 뒤 결과를 기록해 주세요. 원본 삭제는 완료 표시 취소가 불가능하며, 비공개는 취소할 수 있습니다.
+                  새 탭에서 원본 댓글을 확인하고 직접 처리해 주세요. 원본을 여는 것만으로 완료 처리되지는 않습니다.
                 </p>
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   {currentItem.originalUrl ? (
@@ -272,10 +272,18 @@ export function FocusCleanupMode({
                     </a>
                   )}
 
+                </div>
+              </div>
+
+              {/* Step 2: 원본 처리 완료 */}
+              <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <p className="text-xs font-bold text-slate-800">Step 2. 원본 처리 완료</p>
+                <p className="mt-1 text-[11px] text-slate-500">원본 플랫폼에서 처리한 결과를 선택해 주세요. 원본 삭제 완료는 취소할 수 없으며, 비공개 완료는 취소할 수 있습니다.</p>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
                   <button type="button" disabled={isDeleted}
                     onClick={() => { onRecordSourceCleanup(currentItem.id, 'DELETED'); moveToNextUnreviewed(currentItem.id); }}
                     className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-semibold text-rose-800 disabled:opacity-50">
-                    {isDeleted ? '원본 삭제 완료' : '원본 삭제'}
+                    원본 삭제 완료
                   </button>
                   <button type="button" disabled={isDeleted || currentItem.sourceCleanupAction === 'PRIVATE'}
                     onClick={() => { onRecordSourceCleanup(currentItem.id, 'PRIVATE'); moveToNextUnreviewed(currentItem.id); }}
@@ -286,10 +294,10 @@ export function FocusCleanupMode({
               </div>
             </div>
 
-            {/* Step 2: 정리 상태 기록 */}
+            {/* Step 3: 정리 상태 기록 */}
             <div className="mt-5 border-t border-slate-100 pt-4">
               <p className="mb-2.5 text-xs font-bold text-slate-800">
-                Step 2. 처리 결과 기록 (선택 시 다음 미검토 항목으로 이동)
+                Step 3. 정리 상태 기록 (선택 시 다음 미검토 항목으로 이동)
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 {isDeleted ? (
