@@ -410,7 +410,7 @@ export function ActivityCard({
           {item.sourceUnavailableNote && (
             <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 font-semibold text-slate-700">
               <Ban className="h-3 w-3 text-slate-500" />
-              원본 삭제·비공개·접근 제한으로 기록됨
+              {isDone ? '원본 삭제·비공개로 확인 · 정리 완료' : '원본 삭제·비공개·접근 제한으로 기록됨'}
             </span>
           )}
         </div>
@@ -492,7 +492,7 @@ export function ActivityCard({
             }`}
           >
             <Ban className="h-3 w-3" />
-            {item.sourceUnavailableNote ? '접근 불가 기록 해제' : '원본 접근 불가'}
+            {item.sourceUnavailableNote ? '삭제·비공개 완료 기록 해제' : '원본 삭제·비공개'}
           </button>
         </div>
 

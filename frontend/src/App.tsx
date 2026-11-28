@@ -58,6 +58,7 @@ export function App() {
   const [exportGuideOpen, setExportGuideOpen] = useState(false);
   const [transparencyOpen, setTransparencyOpen] = useState(false);
   const [clearModalOpen, setClearModalOpen] = useState(false);
+  const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const sessionVersionRef = useRef(0);
@@ -378,10 +379,21 @@ export function App() {
   };
 
   const handleToggleSourceUnavailable = (id: string) => {
+    const target = itemsRef.current.find((item) => item.id === id);
+    if (!target) return;
+    setCleanupNotice(target.sourceUnavailableNote
+      ? '원본 삭제·비공개 기록과 완료 표시를 해제했습니다.'
+      : '원본 삭제·비공개 항목을 정리 완료로 표시했습니다. 진행률에 반영했습니다.');
     setItems((prev) =>
       prev.map((item) =>
         item.id === id
-          ? { ...item, sourceUnavailableNote: !item.sourceUnavailableNote }
+          ? { ...item,
+              sourceUnavailableNote: !item.sourceUnavailableNote,
+              actionStatus: item.sourceUnavailableNote
+                ? (item.actionStatus === 'USER_MARKED_DONE' ? 'UNREVIEWED' : item.actionStatus)
+                : 'USER_MARKED_DONE',
+              selectedForCleanup: item.sourceUnavailableNote ? item.selectedForCleanup : true,
+            }
           : item
       )
     );
@@ -413,6 +425,7 @@ export function App() {
     setTotalTargetComments(0);
     setCompletedTargetComments(0);
     setClearModalOpen(false);
+    setCleanupNotice(null);
     setStep('UPLOAD');
   };
 
@@ -429,6 +442,7 @@ export function App() {
       />
 
       <main id="main-content" className="flex-1">
+        {cleanupNotice && <div role="status" aria-live="polite" className="mx-auto mt-4 flex max-w-7xl items-center justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-900"><span>{cleanupNotice}</span><button type="button" onClick={() => setCleanupNotice(null)} className="shrink-0 rounded-lg px-3 py-1 font-semibold" aria-label="완료 알림 닫기">닫기</button></div>}
         {step === 'UPLOAD' && (
           <LandingUploadStep
             isParsing={isParsing}
