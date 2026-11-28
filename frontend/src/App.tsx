@@ -42,6 +42,7 @@ function chunkIds(ids: string[], size: number): string[][] {
 export function App() {
   // 기획서 8-1 #5: 모든 분석 결과와 정리 상태는 브라우저 현재 세션 메모리에만 유지합니다.
   const [step, setStep] = useState<AppStep>('UPLOAD');
+  const [dashboardInitialTab, setDashboardInitialTab] = useState<'COMMENTS' | 'LIKES' | undefined>(undefined);
   const [items, setItems] = useState<ActivityItem[]>([]);
   const [metrics, setMetrics] = useState<SessionMetrics>(INITIAL_METRICS);
 
@@ -286,14 +287,17 @@ export function App() {
 
   const handleStartAnalysis = ({
     selectedCommentIds,
+    selectedLikeIds,
     mode,
     simulateOneBatchFailure,
   }: {
     selectedCommentIds: string[];
+    selectedLikeIds?: string[];
     mode: AnalysisMode;
     simulateOneBatchFailure: boolean;
   }) => {
     setAnalysisMode(mode);
+    setDashboardInitialTab('COMMENTS');
     const selectedSet = new Set(selectedCommentIds);
 
     // 선택되지 않은 댓글은 NOT_REQUESTED로 명시하고, 선택된 댓글은 PENDING으로 준비
@@ -337,7 +341,18 @@ export function App() {
 
     const failIdx =
       simulateOneBatchFailure && initialBatches.length >= 2 ? 1 : simulateOneBatchFailure ? 0 : null;
-    void executeBatches(initialBatches, mode, failIdx, true);
+    const session = sessionVersionRef.current;
+    void executeBatches(initialBatches, mode, failIdx, true).then(() => {
+      // 댓글 묶음 분석이 중단 없이 완료된 뒤, 선택된 좋아요 항목을 순차 실행해 로컬 CPU 충돌을 방지합니다.
+      if (
+        selectedLikeIds &&
+        selectedLikeIds.length > 0 &&
+        session === sessionVersionRef.current &&
+        !abortControllerRef.current?.signal.aborted
+      ) {
+        void handleBatchLikeAnalysis(selectedLikeIds, 'FAST_BATCH', mode);
+      }
+    });
   };
 
   const handleCancelAnalysis = () => {
@@ -491,11 +506,13 @@ export function App() {
             onStartAnalysis={handleStartAnalysis}
             onStartLikeAnalysis={(likeIds, mode) => {
               setAnalysisMode(mode);
+              setDashboardInitialTab('LIKES');
               setStep('DASHBOARD');
               void handleBatchLikeAnalysis(likeIds, 'FAST_BATCH', mode);
             }}
             onSkipToDashboard={(mode) => {
               setAnalysisMode(mode);
+              setDashboardInitialTab(undefined);
               setItems((prev) =>
                 prev.map((i) =>
                   i.type === 'COMMENT' && i.analysisStatus === 'PENDING'
@@ -513,6 +530,7 @@ export function App() {
           <div className="dashboard-intro"><span className="eyebrow">나의 활동 보관함</span><h1>다시 읽고, 나답게 정리해요.</h1><p className="muted">{analysisMode === 'PROTOTYPE_AI' ? '시연 분석 결과입니다. 실제 AI를 호출하지 않습니다.' : analysisMode === 'BACKEND_API' ? '실제 AI 분석 모드입니다. 서버에 설정된 AI로 분석합니다.' : '브라우저에서 실행한 로컬 규칙 검사 결과입니다.'} 원본을 확인하고 정리 여부를 직접 결정하세요.</p></div>
           <DashboardStep
             items={items}
+            initialTab={dashboardInitialTab}
             analysisMode={analysisMode}
             batches={batches}
             isAnalyzing={isAnalyzing}

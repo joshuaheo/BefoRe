@@ -35,14 +35,14 @@
 .dropzone.is-dragging { border-color:var(--color-brand); background:#dcfce7; }
 .upload-icon { display:grid; place-items:center; width:60px; height:60px; color:var(--color-brand); background:#e4f1ed; border-radius:20px; margin-bottom:6px; }
 .dropzone h3 { font-size:17px; font-weight:700; }
-.button { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:46px; padding:10px 20px; border-radius:var(--radius-control); border:1px solid transparent; font-size:14px; font-weight:700; transition:background .2s; }
+.button { display:inline-flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:6px 8px; min-height:46px; padding:11px 18px; border-radius:var(--radius-control); border:1px solid transparent; font-size:14px; font-weight:700; line-height:1.4; text-align:center; word-break:keep-all; overflow-wrap:break-word; transition:background .2s; }
 .button-primary { background:var(--color-brand); color:white; }
 .button-primary:hover:not(:disabled) { background:var(--color-brand-dark); }
 .button-secondary { background:white; color:var(--color-brand); border-color:#a6c9c2; }
-.button-secondary:hover { background:var(--color-brand-soft); }
+.button-secondary:hover:not(:disabled) { background:var(--color-brand-soft); }
 .button-quiet { color:var(--color-muted); }
-.button-quiet:hover { background:#f1f5f9; }
-.button-full { width:100%; margin-top:12px; }
+.button-quiet:hover:not(:disabled) { background:#f1f5f9; }
+.button-full { display:flex; width:100%; margin-top:12px; }
 .button:disabled { opacity:.45; }
 .dropzone .button { margin-top:8px; min-width:180px; }
 .text-button { display:inline-flex; align-items:center; gap:6px; font-size:14px; color:var(--color-brand); text-underline-offset:4px; }

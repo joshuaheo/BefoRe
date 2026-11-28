@@ -612,11 +612,23 @@ export async function parseExportFiles(files: File[]): Promise<ParseResult> {
         const zip = await JSZip.loadAsync(file);
         const entries = Object.values(zip.files).filter((entry) => !entry.dir);
         let parsedAnyFromZip = false;
+        let skippedSensitiveCount = 0;
 
         for (let entryIdx = 0; entryIdx < entries.length; entryIdx++) {
           const entry = entries[entryIdx];
           const entryLower = entry.name.toLowerCase();
           if (entryLower.startsWith('__macosx/')) continue;
+
+          // 댓글·좋아요 외의 민감 개인정보 경로(DM, 계정정보, 로그인 기록, 시청·검색 기록 등)는 읽지 않고 차단
+          if (
+            /(^|\/)(messages|inbox|personal_information|login_and_profile_information|security_and_login_information|contacts|autofill|logged_information|ads_information|device_information)(\/|$)/.test(
+              entryLower
+            ) ||
+            /(watch[-_ ]history|search[-_ ]history|시청\s*기록|검색\s*기록)/.test(entryLower)
+          ) {
+            skippedSensitiveCount++;
+            continue;
+          }
 
           if (entryLower.endsWith('.json')) {
             const text = await entry.async('string');
@@ -634,6 +646,12 @@ export async function parseExportFiles(files: File[]): Promise<ParseResult> {
             if (parsed.length > 0) parsedAnyFromZip = true;
             allItems.push(...parsed);
           }
+        }
+
+        if (skippedSensitiveCount > 0) {
+          warnings.push(
+            `${name}: 댓글·좋아요 외에 개인정보가 포함될 수 있는 항목(${skippedSensitiveCount}개 파일, 예: DM·계정정보·시청기록 등)이 감지되어 읽지 않고 제외했습니다. Instagram은 좋아요·댓글만, YouTube는 댓글만 추출한 파일을 사용해 주세요.`
+          );
         }
 
         if (!parsedAnyFromZip) {

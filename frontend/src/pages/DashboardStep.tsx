@@ -34,6 +34,7 @@ import { FocusCleanupMode } from '../components/FocusCleanupMode';
 
 interface DashboardStepProps {
   items: ActivityItem[];
+  initialTab?: 'COMMENTS' | 'LIKES';
   analysisMode: AnalysisMode;
   batches: BatchProgress[];
   isAnalyzing: boolean;
@@ -64,6 +65,7 @@ type PriorityFilter = 'ALL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'NULL_STATUS';
 
 export function DashboardStep({
   items,
+  initialTab,
   analysisMode,
   batches,
   isAnalyzing,
@@ -84,6 +86,7 @@ export function DashboardStep({
   onGoToScope,
 }: DashboardStepProps) {
   const [mainTab, setMainTab] = useState<MainTab>(() => {
+    if (initialTab) return initialTab;
     const hasComments = items.some((i) => i.type === 'COMMENT');
     const hasLikes = items.some((i) => i.type === 'LIKE');
     return !hasComments && hasLikes ? 'LIKES' : 'COMMENTS';
