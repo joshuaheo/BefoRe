@@ -4,7 +4,8 @@ const { test } = require('node:test');
 // Compile the actual TypeScript service in memory; no browser or backend is needed.
 require('./register-typescript.cjs');
 const {buildDemoDataset}=require('../src/data/demoDataset.ts');
-const {analyzeBatch,buildMinimalAnalyzePayload,mergeAnalysisResult}=require('../src/services/analyzerService.ts');
+const {analyzeBatch,analyzeLikeBatchFast,buildMinimalAnalyzePayload,mergeAnalysisResult}=require('../src/services/analyzerService.ts');
+const {probeLocalOllama}=require('../src/services/localOllamaClient.ts');
 const fixtures=require('../src/data/mockAnalysis.json');
 
 test('JSON fixtures cover every sample comment with unique IDs',()=>{
@@ -90,4 +91,144 @@ test('taste-only tags, keywords in content and MEDIUM alone do not populate emba
   const item = { ...buildDemoDataset('compact').items[0], analysisStatus: 'SUCCEEDED', reviewPriority: 'MEDIUM', categories: [], tasteTags: ['EMOTIONAL'], content: '흑역사 후보라는 단어를 언급한 일반 댓글' };
   assert(!isEmbarrassingCandidate(item));
   assert(!isEmbarrassingCandidate({ ...item, categories: ['문맥 확인 권장'] }));
+});
+
+test('LOCAL_ONLY DIRECT_OLLAMA calls localhost:11434 directly for comments and filters invented evidence', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  const item = buildDemoDataset('compact').items.find((i) => i.id === 'demo-c-03');
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: JSON.parse(init.body) });
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        message: {
+          content: JSON.stringify({
+            results: [
+              {
+                id: item.id,
+                analysisStatus: 'SUCCEEDED',
+                reviewPriority: 'MEDIUM',
+                categories: ['흑역사 후보'],
+                reason: '과거 개인정보와 표현을 확인할 필요가 있습니다.',
+                evidence: ['[전화번호_가림]', '존재하지 않는 가짜 인용'],
+              },
+            ],
+          }),
+        },
+      }),
+    };
+  };
+  try {
+    const res = await analyzeBatch({
+      items: [item],
+      mode: 'LOCAL_ONLY',
+      signal: new AbortController().signal,
+      localConfig: {
+        engine: 'DIRECT_OLLAMA',
+        ollamaBaseUrl: 'http://localhost:11434',
+        model: 'qwen3.5:4b',
+        localBackendUrl: 'http://localhost:8080',
+      },
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, 'http://localhost:11434/api/chat');
+    assert.equal(calls[0].body.model, 'qwen3.5:4b');
+    assert.equal(calls[0].body.think, false);
+    assert(!calls[0].body.messages[1].content.includes('010-4821-9374'));
+    assert.equal(res.results.length, 1);
+    assert.deepEqual(res.results[0].categories, ['흑역사 후보']);
+    assert.deepEqual(res.results[0].evidence, ['[전화번호_가림]']);
+    assert(res.results[0].analysisScope.includes('내 PC 로컬 Ollama'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('LOCAL_ONLY DIRECT_OLLAMA routes likes locally and never hits remote server', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  const baseLike = buildDemoDataset('compact').items.find((i) => i.type === 'LIKE');
+  const likeWithCaption = {
+    ...baseLike,
+    id: 'local-like-1',
+    dataOrigin: 'UPLOADED',
+    likeCaption: 'F1 레이싱 하이라이트 대박 승부',
+    likeHashtags: ['f1', 'racing'],
+  };
+  const likeWithoutCaption = {
+    ...baseLike,
+    id: 'local-like-2',
+    dataOrigin: 'UPLOADED',
+    content: '@someone의 게시물에 좋아요',
+    likeCaption: undefined,
+    likeTitle: undefined,
+    likeHashtags: [],
+  };
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: JSON.parse(init.body) });
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        message: {
+          content: JSON.stringify({
+            results: [
+              {
+                id: 'local-like-1',
+                analysisStatus: 'SUCCEEDED',
+                reviewPriority: 'LOW',
+                categories: ['스포츠'],
+                reason: '일반 레이싱 하이라이트 게시물입니다.',
+                evidence: ['F1 레이싱'],
+              },
+            ],
+          }),
+        },
+      }),
+    };
+  };
+  try {
+    const out = await analyzeLikeBatchFast([likeWithCaption, likeWithoutCaption], {
+      useBackend: true,
+      analysisMode: 'LOCAL_ONLY',
+      localConfig: {
+        engine: 'DIRECT_OLLAMA',
+        ollamaBaseUrl: 'http://localhost:11434',
+        model: 'qwen3.5:4b',
+        localBackendUrl: 'http://localhost:8080',
+      },
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, 'http://localhost:11434/api/chat');
+    assert.equal(out[0].analysisStatus, 'SUCCEEDED');
+    assert.equal(out[0].reviewPriority, 'LOW');
+    assert(out[0].analysisScope.includes('내 PC 로컬 Ollama'));
+    assert.equal(out[1].analysisStatus, 'UNAVAILABLE');
+    assert.equal(out[1].reviewPriority, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('probeLocalOllama rejects non-localhost URLs and picks qwen3.5:4b when installed', async () => {
+  const rejected = await probeLocalOllama('https://example.com');
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.errorKind, 'INVALID_URL');
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ models: [{ name: 'llama3.2:latest' }, { name: 'qwen3.5:4b' }] }),
+  });
+  try {
+    const ok = await probeLocalOllama('http://localhost:11434');
+    assert.equal(ok.ok, true);
+    assert.equal(ok.recommendedModel, 'qwen3.5:4b');
+    assert.deepEqual(ok.models, ['llama3.2:latest', 'qwen3.5:4b']);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

@@ -7,10 +7,12 @@ import {
   Square,
 } from 'lucide-react';
 import type { AnalysisMode, BatchProgress, SessionMetrics } from '../types/activity';
+import type { LocalAiConfig } from '../services/localOllamaClient';
 import { formatDurationMs } from '../utils/formatters';
 
 interface AnalysisProgressBannerProps {
   mode: AnalysisMode;
+  localConfig?: LocalAiConfig;
   batches: BatchProgress[];
   isAnalyzing: boolean;
   wasCancelled: boolean;
@@ -23,6 +25,7 @@ interface AnalysisProgressBannerProps {
 
 export function AnalysisProgressBanner({
   mode,
+  localConfig,
   batches,
   isAnalyzing,
   wasCancelled,
@@ -65,9 +68,13 @@ export function AnalysisProgressBanner({
               </h2>
               <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
                 {mode === 'LOCAL_ONLY'
-                  ? '로컬 규칙 전용'
+                  ? localConfig?.engine === 'DIRECT_OLLAMA'
+                    ? `내 PC 로컬 Ollama · ${localConfig.model}`
+                    : localConfig?.engine === 'LOCAL_BACKEND'
+                      ? `내 PC 로컬 백엔드 · ${localConfig.localBackendUrl}`
+                      : '브라우저 정규식 규칙 전용'
                   : mode === 'BACKEND_API'
-                    ? 'POST /api/analyze 연동'
+                    ? 'POST /api/analyze 연동 (Gemini)'
                     : '시연 분석 · 실제 AI 호출 없음'}
               </span>
             </div>

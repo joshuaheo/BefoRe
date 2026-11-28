@@ -14,13 +14,22 @@ import {
   requestBackendLikeAnalysis,
   requestBackendLikeBatchAnalysis,
 } from './backendClient';
+import {
+  DEFAULT_LOCAL_BACKEND_URL,
+  isLocalhostUrl,
+  normalizeLocalUrl,
+  requestLocalOllamaCommentAnalysis,
+  requestLocalOllamaLikeBatchAnalysis,
+  requestLocalOllamaLikeSingleAnalysis,
+  type LocalAiConfig,
+} from './localOllamaClient';
 
 /**
  * 댓글 분석 엔진 (묶음 단위 온라인 처리)
  *
  * - PROTOTYPE_AI: 백엔드 연동 전 문맥 분석·판단 보류·규칙 대조 흐름을 현실적으로 시뮬레이션
- * - LOCAL_ONLY: 외부 AI 전송 없이 브라우저 로컬 규칙 검사만 수행
- * - BACKEND_API: POST /api/analyze 실제 호출 (최소 페이로드 items: [{ id, text }]만 전송)
+ * - LOCAL_ONLY: 내 PC 로컬 Ollama(localhost:11434) / 로컬 백엔드(localhost:8080) / 브라우저 정규식 규칙 실행
+ * - BACKEND_API: 원격 서버 POST /api/analyze (Gemini API) 실제 호출 (최소 페이로드 items: [{ id, text }]만 전송)
  */
 
 export function buildMinimalAnalyzePayload(items: ActivityItem[]): AnalyzeApiRequest {
@@ -310,20 +319,58 @@ export function mergeAnalysisResult(
   };
 }
 
+function evaluateLocalOnlyLike(item: ActivityItem): ActivityItem {
+  const { piiCandidates, matchedKeywords, ruleSuggestedPriority, ruleSummary } = item.localRule;
+  const categories: string[] = [];
+  if (piiCandidates.length > 0) categories.push('개인정보 노출 후보');
+  if (matchedKeywords.length > 0) categories.push('로컬 키워드 감지');
+
+  return {
+    ...item,
+    analysisStatus: 'SUCCEEDED',
+    reviewPriority: ruleSuggestedPriority ?? 'LOW',
+    categories,
+    reason:
+      ruleSummary ||
+      '브라우저 로컬 규칙(정규식·키워드)에서 특이 신호가 감지되지 않았습니다. 문맥 분석을 원하면 내 PC 로컬 Ollama를 연결해 주세요.',
+    evidence: [...piiCandidates.map((p) => p.label), ...matchedKeywords],
+    analysisScope: '브라우저 로컬 규칙만 적용 (외부 서버·로컬 AI 미호출)',
+    policyVersion: CURRENT_POLICY_VERSION,
+    statusDetail: '브라우저 정규식 규칙만 검사했으며, 원격 서버나 로컬 Ollama는 호출하지 않았습니다.',
+    selectedForCleanup:
+      item.selectedForCleanup ||
+      ruleSuggestedPriority === 'HIGH' ||
+      ruleSuggestedPriority === 'MEDIUM',
+  };
+}
+
 export async function analyzeBatch(params: {
   items: ActivityItem[];
   mode: AnalysisMode;
   signal: AbortSignal;
   simulateFailure?: boolean;
   demoToken?: string;
+  localConfig?: LocalAiConfig;
 }): Promise<AnalyzeApiResponse> {
-  const { items, mode, signal, simulateFailure } = params;
+  const { items, mode, signal, simulateFailure, localConfig } = params;
 
   if (signal.aborted) {
     throw new DOMException('사용자가 분석을 중단했습니다.', 'AbortError');
   }
 
   if (mode === 'LOCAL_ONLY') {
+    if (localConfig?.engine === 'DIRECT_OLLAMA') {
+      const payload = buildMinimalAnalyzePayload(items);
+      return requestLocalOllamaCommentAnalysis(payload, localConfig, signal);
+    }
+    if (localConfig?.engine === 'LOCAL_BACKEND') {
+      const localBase = normalizeLocalUrl(localConfig.localBackendUrl, DEFAULT_LOCAL_BACKEND_URL);
+      if (!isLocalhostUrl(localBase)) {
+        throw new Error('보안을 위해 로컬 백엔드 주소는 http://localhost 또는 http://127.0.0.1만 허용됩니다.');
+      }
+      const payload = buildMinimalAnalyzePayload(items);
+      return requestBackendAnalysis(payload, { apiBase: localBase, signal, timeoutMs: 120000 });
+    }
     await delay(140, signal);
     return {
       policyVersion: CURRENT_POLICY_VERSION,
@@ -369,8 +416,89 @@ export async function analyzeOptionalLikeItem(
     useBackend?: boolean;
     demoToken?: string;
     signal?: AbortSignal;
+    analysisMode?: AnalysisMode;
+    localConfig?: LocalAiConfig;
   }
 ): Promise<ActivityItem> {
+  if (options?.analysisMode === 'LOCAL_ONLY') {
+    const localConfig = options.localConfig;
+    if (localConfig?.engine === 'DIRECT_OLLAMA') {
+      return requestLocalOllamaLikeSingleAnalysis(item, localConfig, options.signal);
+    }
+    if (localConfig?.engine === 'LOCAL_BACKEND') {
+      const localBase = normalizeLocalUrl(localConfig.localBackendUrl, DEFAULT_LOCAL_BACKEND_URL);
+      if (!isLocalhostUrl(localBase)) {
+        return {
+          ...item,
+          analysisStatus: 'FAILED',
+          reviewPriority: null,
+          categories: [],
+          reason: null,
+          evidence: [],
+          analysisScope: '로컬 백엔드 주소 오류',
+          statusDetail: '보안을 위해 로컬 백엔드 주소는 http://localhost 또는 http://127.0.0.1만 허용됩니다.',
+        };
+      }
+      try {
+        const response = await requestBackendLikeAnalysis(
+          {
+            policyVersion: CURRENT_POLICY_VERSION,
+            id: item.id,
+            platform: item.platform,
+            originalUrl: item.originalUrl,
+            caption: item.likeCaption ?? item.content,
+            title: item.likeTitle,
+            hashtags: item.likeHashtags,
+            targetAuthor: item.targetAuthor,
+          },
+          {
+            apiBase: localBase,
+            signal: options.signal,
+            timeoutMs: 120000,
+          }
+        );
+        return {
+          ...item,
+          analysisStatus: response.analysisStatus,
+          reviewPriority: response.reviewPriority,
+          categories: response.categories,
+          reason: response.reason,
+          evidence: response.evidence,
+          analysisScope: response.analysisScope,
+          policyVersion: response.policyVersion,
+          statusDetail: response.statusDetail ?? null,
+          likeAnalysisMeta: {
+            fetchedTitle: response.fetchedTitle ?? null,
+            fetchedDescription: response.fetchedDescription ?? null,
+            thumbnailAnalyzed: response.thumbnailAnalyzed,
+            linkAccessible: response.linkAccessible,
+          },
+          selectedForCleanup:
+            item.selectedForCleanup ||
+            response.reviewPriority === 'HIGH' ||
+            response.reviewPriority === 'MEDIUM',
+        };
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          throw error;
+        }
+        const message =
+          error instanceof Error ? error.message : '로컬 백엔드 좋아요 분석 중 오류가 발생했습니다.';
+        return {
+          ...item,
+          analysisStatus: 'FAILED',
+          reviewPriority: null,
+          categories: [],
+          reason: null,
+          evidence: [],
+          analysisScope: '내 PC 로컬 백엔드 호출 실패 (재시도 가능)',
+          statusDetail: message,
+        };
+      }
+    }
+    return evaluateLocalOnlyLike(item);
+  }
+
   const shouldUseBackend =
     options?.useBackend ?? (item.dataOrigin === 'UPLOADED' || !item.likeMetadataPreview);
 
@@ -478,9 +606,92 @@ export async function analyzeLikeBatchFast(
     useBackend?: boolean;
     demoToken?: string;
     signal?: AbortSignal;
+    analysisMode?: AnalysisMode;
+    localConfig?: LocalAiConfig;
   }
 ): Promise<ActivityItem[]> {
   if (items.length === 0) return [];
+
+  if (options?.analysisMode === 'LOCAL_ONLY') {
+    const localConfig = options.localConfig;
+    if (localConfig?.engine === 'DIRECT_OLLAMA') {
+      return requestLocalOllamaLikeBatchAnalysis(items, localConfig, options.signal);
+    }
+    if (localConfig?.engine === 'LOCAL_BACKEND') {
+      const localBase = normalizeLocalUrl(localConfig.localBackendUrl, DEFAULT_LOCAL_BACKEND_URL);
+      if (!isLocalhostUrl(localBase)) {
+        return items.map((item) => ({
+          ...item,
+          analysisStatus: 'FAILED',
+          reviewPriority: null,
+          categories: [],
+          reason: null,
+          evidence: [],
+          analysisScope: '로컬 백엔드 주소 오류',
+          statusDetail: '보안을 위해 로컬 백엔드 주소는 http://localhost 또는 http://127.0.0.1만 허용됩니다.',
+        }));
+      }
+      const requests = items.map((item) => ({
+        policyVersion: CURRENT_POLICY_VERSION,
+        id: item.id,
+        platform: item.platform,
+        originalUrl: item.originalUrl,
+        caption: item.likeCaption ?? item.content,
+        title: item.likeTitle,
+        hashtags: item.likeHashtags,
+        targetAuthor: item.targetAuthor,
+      }));
+      try {
+        const responses = await requestBackendLikeBatchAnalysis(CURRENT_POLICY_VERSION, requests, {
+          apiBase: localBase,
+          signal: options.signal,
+          timeoutMs: 120000,
+        });
+        const resMap = new Map(responses.map((r) => [r.id, r]));
+        return items.map((item) => {
+          const r = resMap.get(item.id);
+          if (!r) return item;
+          return {
+            ...item,
+            analysisStatus: r.analysisStatus,
+            reviewPriority: r.reviewPriority,
+            categories: r.categories,
+            reason: r.reason,
+            evidence: r.evidence,
+            analysisScope: r.analysisScope,
+            policyVersion: r.policyVersion,
+            statusDetail: r.statusDetail ?? null,
+            likeAnalysisMeta: {
+              fetchedTitle: r.fetchedTitle ?? null,
+              fetchedDescription: r.fetchedDescription ?? null,
+              thumbnailAnalyzed: r.thumbnailAnalyzed,
+              linkAccessible: r.linkAccessible,
+            },
+            selectedForCleanup:
+              item.selectedForCleanup || r.reviewPriority === 'HIGH' || r.reviewPriority === 'MEDIUM',
+          };
+        });
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          throw error;
+        }
+        const message =
+          error instanceof Error ? error.message : '로컬 백엔드 좋아요 묶음 분석 중 오류가 발생했습니다.';
+        return items.map((item) => ({
+          ...item,
+          analysisStatus: 'FAILED',
+          reviewPriority: null,
+          categories: [],
+          reason: null,
+          evidence: [],
+          analysisScope: '내 PC 로컬 백엔드 호출 실패 (재시도 가능)',
+          statusDetail: message,
+        }));
+      }
+    }
+    return items.map(evaluateLocalOnlyLike);
+  }
+
   const shouldUseBackend =
     options?.useBackend ?? items.some((i) => i.dataOrigin === 'UPLOADED' || !i.likeMetadataPreview);
 

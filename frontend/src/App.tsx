@@ -16,6 +16,7 @@ import {
   analyzeOptionalLikeItem,
   mergeAnalysisResult,
 } from './services/analyzerService';
+import { DEFAULT_LOCAL_AI_CONFIG, type LocalAiConfig } from './services/localOllamaClient';
 import { Header } from './components/Header';
 import { LandingUploadStep } from './pages/LandingUploadStep';
 import { ScopeConfirmStep } from './pages/ScopeConfirmStep';
@@ -51,6 +52,7 @@ export function App() {
   const [parseWarnings, setParseWarnings] = useState<string[]>([]);
 
   const [analysisMode, setAnalysisMode] = useState<AnalysisMode>('PROTOTYPE_AI');
+  const [localConfig, setLocalConfig] = useState<LocalAiConfig>(DEFAULT_LOCAL_AI_CONFIG);
   const [batches, setBatches] = useState<BatchProgress[]>([]);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [wasCancelled, setWasCancelled] = useState(false);
@@ -73,6 +75,8 @@ export function App() {
   }>({ running: false, completed: 0, total: 0, mode: 'FAST_BATCH' });
   const sessionVersionRef = useRef(0);
   const backendTokenRef = useRef('');
+  const analysisModeRef = useRef<AnalysisMode>('PROTOTYPE_AI');
+  const localConfigRef = useRef<LocalAiConfig>(DEFAULT_LOCAL_AI_CONFIG);
   const itemsRef = useRef<ActivityItem[]>(items);
   itemsRef.current = items;
 
@@ -141,7 +145,8 @@ export function App() {
       targetBatches: BatchProgress[],
       mode: AnalysisMode,
       failBatchIndex: number | null,
-      resetMetricsTiming: boolean
+      resetMetricsTiming: boolean,
+      localConfigOverride?: LocalAiConfig
     ) => {
       abortControllerRef.current?.abort();
       const controller = new AbortController();
@@ -152,9 +157,12 @@ export function App() {
 
       const analysisStart = performance.now();
       let firstResultRecorded = !resetMetricsTiming;
+      const effectiveLocalConfig = localConfigOverride ?? localConfigRef.current;
 
       const batchQueue = [...targetBatches];
-      const concurrency = 2;
+      // 로컬 PC Ollama/백엔드는 단일 GPU·CPU 경합과 대기 시간 초과를 막기 위해 순차(1개씩) 처리
+      const concurrency =
+        mode === 'LOCAL_ONLY' && effectiveLocalConfig.engine !== 'REGEX_ONLY' ? 1 : 2;
 
       const runWorker = async () => {
         while (batchQueue.length > 0) {
@@ -188,6 +196,7 @@ export function App() {
               mode,
               signal: controller.signal,
               demoToken: backendTokenRef.current,
+              localConfig: effectiveLocalConfig,
               simulateFailure:
                 failBatchIndex !== null && currentBatch.batchIndex === failBatchIndex,
             });
@@ -294,14 +303,20 @@ export function App() {
     mode,
     simulateOneBatchFailure,
     demoToken,
+    localConfig: nextLocalConfig,
   }: {
     selectedCommentIds: string[];
     selectedLikeIds?: string[];
     mode: AnalysisMode;
     simulateOneBatchFailure: boolean;
     demoToken?: string;
+    localConfig?: LocalAiConfig;
   }) => {
+    const effectiveLocalConfig = nextLocalConfig ?? localConfigRef.current;
+    analysisModeRef.current = mode;
+    localConfigRef.current = effectiveLocalConfig;
     setAnalysisMode(mode);
+    setLocalConfig(effectiveLocalConfig);
     setDashboardInitialTab('COMMENTS');
     backendTokenRef.current = mode === 'BACKEND_API' ? demoToken ?? '' : '';
     const selectedSet = new Set(selectedCommentIds);
@@ -327,7 +342,12 @@ export function App() {
       })
     );
 
-    const batchSize = selectedCommentIds.length <= 30 ? 5 : 10;
+    const batchSize =
+      mode === 'LOCAL_ONLY' && effectiveLocalConfig.engine !== 'REGEX_ONLY'
+        ? 5
+        : selectedCommentIds.length <= 30
+          ? 5
+          : 10;
     const chunks = chunkIds(selectedCommentIds, batchSize);
     const initialBatches: BatchProgress[] = chunks.map((chunk, idx) => ({
       batchIndex: idx,
@@ -348,14 +368,14 @@ export function App() {
     const failIdx =
       simulateOneBatchFailure && initialBatches.length >= 2 ? 1 : simulateOneBatchFailure ? 0 : null;
     const session = sessionVersionRef.current;
-    void executeBatches(initialBatches, mode, failIdx, true).then(() => {
+    void executeBatches(initialBatches, mode, failIdx, true, effectiveLocalConfig).then(() => {
       if (
         selectedLikeIds &&
         selectedLikeIds.length > 0 &&
         session === sessionVersionRef.current &&
         !abortControllerRef.current?.signal.aborted
       ) {
-        void handleBatchLikeAnalysis(selectedLikeIds, 'FAST_BATCH');
+        void handleBatchLikeAnalysis(selectedLikeIds, 'FAST_BATCH', mode, effectiveLocalConfig);
       }
     });
   };
@@ -406,18 +426,23 @@ export function App() {
     const target = itemsRef.current.find((i) => i.id === id);
     if (!target) return;
     const sessionVersion = sessionVersionRef.current;
+    const effectiveMode = analysisModeRef.current;
+    const effectiveLocalConfig = localConfigRef.current;
     setItems((prev) =>
       prev.map((item) =>
         item.id === id ? { ...item, analysisStatus: 'ANALYZING', statusDetail: null } : item
       )
     );
     const useBackend =
-      target.dataOrigin === 'UPLOADED' ||
-      analysisMode === 'BACKEND_API' ||
-      !target.likeMetadataPreview;
+      effectiveMode !== 'LOCAL_ONLY' &&
+      (target.dataOrigin === 'UPLOADED' ||
+        effectiveMode === 'BACKEND_API' ||
+        !target.likeMetadataPreview);
     const updated = await analyzeOptionalLikeItem(target, {
       useBackend,
       demoToken: backendTokenRef.current,
+      analysisMode: effectiveMode,
+      localConfig: effectiveLocalConfig,
     });
     if (sessionVersion !== sessionVersionRef.current) return;
     const {
@@ -453,19 +478,23 @@ export function App() {
 
   const handleBatchLikeAnalysis = async (
     ids: string[],
-    batchMode: 'FAST_BATCH' | 'DEEP_LINK' = 'FAST_BATCH'
+    batchMode: 'FAST_BATCH' | 'DEEP_LINK' = 'FAST_BATCH',
+    modeOverride?: AnalysisMode,
+    localConfigOverride?: LocalAiConfig
   ) => {
     if (ids.length === 0) return;
     likeAbortControllerRef.current?.abort();
     const controller = new AbortController();
     likeAbortControllerRef.current = controller;
     const sessionVersion = sessionVersionRef.current;
+    const effectiveMode = modeOverride ?? analysisModeRef.current;
+    const effectiveLocalConfig = localConfigOverride ?? localConfigRef.current;
     setLikeBatchProgress({ running: true, completed: 0, total: ids.length, mode: batchMode });
 
     let completed = 0;
 
     if (batchMode === 'FAST_BATCH') {
-      // 5건씩 묶어 고속 텍스트 분석 (캡션 없는 항목은 백엔드가 링크·썸네일 자동 조회)
+      // 5건씩 묶어 고속 텍스트 분석 (로컬 모드는 내 PC Ollama/로컬 백엔드, 실제 AI 모드는 원격 Gemini)
       const chunks = chunkIds(ids, 5);
       for (const chunk of chunks) {
         if (controller.signal.aborted || sessionVersion !== sessionVersionRef.current) break;
@@ -482,14 +511,17 @@ export function App() {
         );
 
         const useBackend =
-          batchItems.some((t) => t.dataOrigin === 'UPLOADED' || !t.likeMetadataPreview) ||
-          analysisMode === 'BACKEND_API';
+          effectiveMode !== 'LOCAL_ONLY' &&
+          (batchItems.some((t) => t.dataOrigin === 'UPLOADED' || !t.likeMetadataPreview) ||
+            effectiveMode === 'BACKEND_API');
 
         try {
           const updatedList = await analyzeLikeBatchFast(batchItems, {
             useBackend,
             demoToken: backendTokenRef.current,
             signal: controller.signal,
+            analysisMode: effectiveMode,
+            localConfig: effectiveLocalConfig,
           });
           if (sessionVersion !== sessionVersionRef.current) break;
           const updatedMap = new Map(updatedList.map((u) => [u.id, u]));
@@ -539,15 +571,18 @@ export function App() {
         );
 
         const useBackend =
-          target.dataOrigin === 'UPLOADED' ||
-          analysisMode === 'BACKEND_API' ||
-          !target.likeMetadataPreview;
+          effectiveMode !== 'LOCAL_ONLY' &&
+          (target.dataOrigin === 'UPLOADED' ||
+            effectiveMode === 'BACKEND_API' ||
+            !target.likeMetadataPreview);
 
         try {
           const updated = await analyzeOptionalLikeItem(target, {
             useBackend,
             demoToken: backendTokenRef.current,
             signal: controller.signal,
+            analysisMode: effectiveMode,
+            localConfig: effectiveLocalConfig,
           });
           if (sessionVersion !== sessionVersionRef.current) break;
           const {
@@ -657,14 +692,19 @@ export function App() {
             items={items}
             parseWarnings={parseWarnings}
             metrics={metrics}
+            initialLocalConfig={localConfig}
             onBackToUpload={() => setStep('UPLOAD')}
             onStartAnalysis={handleStartAnalysis}
-            onStartLikeAnalysis={(likeIds, mode, demoToken) => {
+            onStartLikeAnalysis={(likeIds, mode, demoToken, nextLocalConfig) => {
+              const effectiveLocalConfig = nextLocalConfig ?? localConfigRef.current;
+              analysisModeRef.current = mode;
+              localConfigRef.current = effectiveLocalConfig;
               setAnalysisMode(mode);
+              setLocalConfig(effectiveLocalConfig);
               backendTokenRef.current = mode === 'BACKEND_API' ? demoToken ?? '' : '';
               setDashboardInitialTab('LIKES');
               setStep('DASHBOARD');
-              void handleBatchLikeAnalysis(likeIds, 'FAST_BATCH');
+              void handleBatchLikeAnalysis(likeIds, 'FAST_BATCH', mode, effectiveLocalConfig);
             }}
             onSkipToDashboard={() => {
               setDashboardInitialTab(undefined);
@@ -682,11 +722,12 @@ export function App() {
 
         {step === 'DASHBOARD' && (
           <>
-          <div className="dashboard-intro"><span className="eyebrow">나의 활동 보관함</span><h1>다시 읽고, 나답게 정리해요.</h1><p className="muted">{analysisMode === 'PROTOTYPE_AI' ? '시연 분석 결과입니다. 실제 AI를 호출하지 않습니다.' : analysisMode === 'BACKEND_API' ? '실제 AI 분석 모드입니다. 결과는 Gemini가 반환한 분석을 기반으로 표시합니다.' : '브라우저에서 실행한 로컬 규칙 검사 결과입니다.'} 원본을 확인하고 정리 여부를 직접 결정하세요.</p></div>
+          <div className="dashboard-intro"><span className="eyebrow">나의 활동 보관함</span><h1>다시 읽고, 나답게 정리해요.</h1><p className="muted">{analysisMode === 'PROTOTYPE_AI' ? '시연 분석 결과입니다. 실제 AI를 호출하지 않습니다.' : analysisMode === 'BACKEND_API' ? '실제 AI 분석 모드입니다. 결과는 웹 연결 Gemini API 응답을 기반으로 표시합니다.' : localConfig.engine === 'DIRECT_OLLAMA' ? `내 PC 로컬 Ollama(${localConfig.model})로 실행한 분석 결과입니다. 외부 서버로 전송하지 않았습니다.` : localConfig.engine === 'LOCAL_BACKEND' ? `내 PC 로컬 백엔드(${localConfig.localBackendUrl})로 실행한 분석 결과입니다.` : '브라우저 정규식 로컬 규칙 검사 결과입니다.'} 원본을 확인하고 정리 여부를 직접 결정하세요.</p></div>
           <DashboardStep
             items={items}
             initialTab={dashboardInitialTab}
             analysisMode={analysisMode}
+            localConfig={localConfig}
             batches={batches}
             isAnalyzing={isAnalyzing}
             wasCancelled={wasCancelled}

@@ -1,13 +1,30 @@
-import { useMemo, useState } from 'react';
-import { ShieldCheck, LockKeyhole, Cpu } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Cpu,
+  LockKeyhole,
+  RefreshCw,
+  ShieldCheck,
+  AlertTriangle,
+} from 'lucide-react';
 import type { ActivityItem, AnalysisMode, SessionMetrics } from '../types/activity';
 import { buildMinimalAnalyzePayload } from '../services/analyzerService';
+import {
+  DEFAULT_LOCAL_AI_CONFIG,
+  probeLocalOllama,
+  type LocalAiConfig,
+  type LocalAiEngine,
+  type LocalOllamaProbeResult,
+} from '../services/localOllamaClient';
 import { LocalAiGuideModal } from '../components/LocalAiGuideModal';
 
 interface ScopeConfirmStepProps {
   items: ActivityItem[];
   metrics: SessionMetrics;
   parseWarnings: string[];
+  initialLocalConfig?: LocalAiConfig;
   onBackToUpload: () => void;
   onStartAnalysis: (options: {
     selectedCommentIds: string[];
@@ -15,10 +32,18 @@ interface ScopeConfirmStepProps {
     mode: AnalysisMode;
     simulateOneBatchFailure: boolean;
     demoToken?: string;
+    localConfig?: LocalAiConfig;
   }) => void;
-  onStartLikeAnalysis?: (likeIds: string[], mode: AnalysisMode, demoToken?: string) => void;
+  onStartLikeAnalysis?: (
+    likeIds: string[],
+    mode: AnalysisMode,
+    demoToken?: string,
+    localConfig?: LocalAiConfig
+  ) => void;
   onSkipToDashboard: () => void;
 }
+
+const OLLAMA_CORS_WIN_CMD = `[System.Environment]::SetEnvironmentVariable("OLLAMA_ORIGINS", "*", "User")`;
 
 function detectMobileDevice(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -36,6 +61,7 @@ export function ScopeConfirmStep({
   items,
   metrics,
   parseWarnings,
+  initialLocalConfig,
   onBackToUpload,
   onStartAnalysis,
   onStartLikeAnalysis,
@@ -51,11 +77,40 @@ export function ScopeConfirmStep({
   const [mode, setMode] = useState<AnalysisMode>(
     metrics.isDemoData ? 'PROTOTYPE_AI' : isMobileDevice ? 'BACKEND_API' : 'LOCAL_ONLY'
   );
+  const [localConfig, setLocalConfig] = useState<LocalAiConfig>(
+    initialLocalConfig ?? DEFAULT_LOCAL_AI_CONFIG
+  );
+  const [ollamaProbe, setOllamaProbe] = useState<LocalOllamaProbeResult | null>(null);
+  const [isProbingOllama, setIsProbingOllama] = useState(false);
+  const [copiedCorsCmd, setCopiedCorsCmd] = useState(false);
+
   const [simulateFailure, setSimulateFailure] = useState(false);
   const [consent, setConsent] = useState(false);
   const [demoToken, setDemoToken] = useState('');
   const [localAiGuideOpen, setLocalAiGuideOpen] = useState(false);
   const [localGuideAcknowledged, setLocalGuideAcknowledged] = useState(false);
+
+  const runOllamaProbe = useCallback(async (urlToCheck: string) => {
+    setIsProbingOllama(true);
+    try {
+      const result = await probeLocalOllama(urlToCheck);
+      setOllamaProbe(result);
+      if (result.ok && result.recommendedModel) {
+        setLocalConfig((prev) => {
+          if (result.models.includes(prev.model)) return prev;
+          return { ...prev, model: result.recommendedModel ?? prev.model };
+        });
+      }
+    } finally {
+      setIsProbingOllama(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isMobileDevice && mode === 'LOCAL_ONLY' && localConfig.engine === 'DIRECT_OLLAMA') {
+      void runOllamaProbe(localConfig.ollamaBaseUrl);
+    }
+  }, [isMobileDevice, mode, localConfig.engine, runOllamaProbe]);
 
   const comments = useMemo(() => items.filter((i) => i.type === 'COMMENT'), [items]);
   const allLikes = useMemo(() => items.filter((i) => i.type === 'LIKE'), [items]);
@@ -102,12 +157,42 @@ export function ScopeConfirmStep({
     setConsent(false);
   };
 
+  const setLocalEngine = (engine: LocalAiEngine) => {
+    setLocalConfig((prev) => ({ ...prev, engine }));
+  };
+
+  const copyCorsCmd = async () => {
+    try {
+      await navigator.clipboard.writeText(OLLAMA_CORS_WIN_CMD);
+      setCopiedCorsCmd(true);
+      setTimeout(() => setCopiedCorsCmd(false), 1600);
+    } catch {
+      // 클립보드 권한 제한 시 무시
+    }
+  };
+
   const modeLabel =
-    mode === 'LOCAL_ONLY' ? '로컬 검사' : mode === 'BACKEND_API' ? '실제 AI 분석' : '시연 분석';
+    mode === 'LOCAL_ONLY'
+      ? localConfig.engine === 'DIRECT_OLLAMA'
+        ? '로컬 Ollama 분석'
+        : localConfig.engine === 'LOCAL_BACKEND'
+          ? '로컬 백엔드 분석'
+          : '브라우저 규칙 검사'
+      : mode === 'BACKEND_API'
+        ? '실제 AI 분석'
+        : '시연 분석';
   const totalSelectedCount = targets.length + selectedLikes.length;
   const requiresConsent = mode === 'BACKEND_API' && !consent;
   const requiresLocalGuide = mode === 'LOCAL_ONLY' && !localGuideAcknowledged;
-  const startBlocked = totalSelectedCount === 0 || requiresConsent || requiresLocalGuide;
+  const requiresOllamaConnection =
+    mode === 'LOCAL_ONLY' &&
+    localConfig.engine === 'DIRECT_OLLAMA' &&
+    !ollamaProbe?.ok;
+  const startBlocked =
+    totalSelectedCount === 0 ||
+    requiresConsent ||
+    requiresLocalGuide ||
+    requiresOllamaConnection;
 
   const primaryButtonLabel =
     targets.length > 0 && selectedLikes.length > 0
@@ -118,11 +203,13 @@ export function ScopeConfirmStep({
 
   const handlePrimaryStart = () => {
     const token = mode === 'BACKEND_API' ? demoToken : undefined;
+    const activeLocalConfig = mode === 'LOCAL_ONLY' ? localConfig : undefined;
     if (targets.length === 0 && selectedLikes.length > 0 && onStartLikeAnalysis) {
       onStartLikeAnalysis(
         selectedLikes.map((i) => i.id),
         mode,
-        token
+        token,
+        activeLocalConfig
       );
       return;
     }
@@ -131,6 +218,7 @@ export function ScopeConfirmStep({
       selectedLikeIds: selectedLikes.map((i) => i.id),
       mode,
       demoToken: token,
+      localConfig: activeLocalConfig,
       simulateOneBatchFailure: mode === 'PROTOTYPE_AI' && simulateFailure,
     });
   };
@@ -270,7 +358,7 @@ export function ScopeConfirmStep({
             <details className="technical-details">
               <summary>API 요청 JSON 예시 보기</summary>
               <p className="muted">
-                실제 AI 분석을 선택하면 ID와 가림 처리한 텍스트를 전송합니다. URL·계정명·작성 시각은 제외합니다. 최대 3건을 표시합니다.
+                AI 분석 시 ID와 가림 처리한 텍스트만 전달합니다. URL·계정명·작성 시각은 제외합니다. 최대 3건을 표시합니다.
               </p>
               <pre>{JSON.stringify(buildMinimalAnalyzePayload(targets.slice(0, 3)), null, 2)}</pre>
             </details>
@@ -320,12 +408,12 @@ export function ScopeConfirmStep({
                 />
                 <span>
                   <strong>
-                    로컬 규칙 검사 {isMobileDevice && <span className="badge">PC 전용</span>}
+                    로컬 AI 분석 <span className="badge">{isMobileDevice ? 'PC 전용' : '내 PC Ollama'}</span>
                   </strong>
                   <small>
                     {isMobileDevice
                       ? '모바일에서는 Ollama 설치 및 로컬 실행이 지원되지 않습니다. PC 환경에서 이용하거나 ‘실제 AI 분석 (Gemini)’을 선택해 주세요.'
-                      : '브라우저에서 댓글·좋아요 텍스트의 개인정보 패턴과 키워드를 검사합니다. 문맥에 따른 조롱이나 인용은 구분하지 못할 수 있습니다.'}
+                      : '외부 서버로 전송하지 않고 내 PC의 Ollama(CPU/GPU) 또는 로컬 백엔드로 댓글·좋아요를 직접 분석합니다.'}
                   </small>
                 </span>
               </label>
@@ -386,28 +474,212 @@ export function ScopeConfirmStep({
                 </details>
               </div>
             ) : mode === 'LOCAL_ONLY' ? (
-              <div
-                className={`notice ${localGuideAcknowledged ? 'notice-success' : 'notice-warning'}`}
-                style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}
-              >
-                <ShieldCheck size={20} style={{ flexShrink: 0, marginTop: 3 }} />
-                <div>
-                  <p>
-                    {localGuideAcknowledged
-                      ? '로컬 AI(Ollama·Java 21) 설치·사용 가이드를 확인했습니다. 브라우저 로컬 검사를 시작할 수 있습니다.'
-                      : '로컬 모드로 진행하려면 먼저 로컬 AI(Ollama·Java 21) 설치 및 사용 방법을 읽고 확인해야 합니다.'}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setLocalAiGuideOpen(true)}
-                    className="text-button"
-                    style={{ marginTop: 8, fontSize: 13, fontWeight: 700 }}
-                  >
-                    <Cpu size={14} />
-                    {localGuideAcknowledged
-                      ? '로컬 AI(Ollama·Java 21) 가이드 다시 보기'
-                      : '로컬 AI(Ollama·Java 21) 설치·사용 가이드 열기 (필수)'}
-                  </button>
+              <div className="mt-4 space-y-3">
+                {/* 1) 필수 가이드 확인 배너 */}
+                <div
+                  className={`notice ${localGuideAcknowledged ? 'notice-success' : 'notice-warning'}`}
+                  style={{ marginTop: 0, display: 'flex', gap: 10, alignItems: 'flex-start' }}
+                >
+                  <ShieldCheck size={20} style={{ flexShrink: 0, marginTop: 3 }} />
+                  <div>
+                    <p>
+                      {localGuideAcknowledged
+                        ? '로컬 AI(Ollama·Java 21) 설치·연결 가이드를 확인했습니다.'
+                        : '로컬 모드로 진행하려면 먼저 로컬 AI(Ollama·Java 21) 설치 및 연결 방법을 읽고 확인해야 합니다.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setLocalAiGuideOpen(true)}
+                      className="text-button"
+                      style={{ marginTop: 6, fontSize: 13, fontWeight: 700 }}
+                    >
+                      <Cpu size={14} />
+                      {localGuideAcknowledged
+                        ? '로컬 AI(Ollama·Java 21) 가이드 다시 보기'
+                        : '로컬 AI(Ollama·Java 21) 설치·연결 가이드 열기 (필수)'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* 2) 내 PC 로컬 실행 방식 & 실시간 Ollama 연결 확인 */}
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs text-slate-700 space-y-3">
+                  <div>
+                    <span className="block font-bold text-slate-900 mb-2">내 PC 실행 엔진</span>
+                    <div className="space-y-1.5">
+                      <label className="flex items-start gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="localEngine"
+                          checked={localConfig.engine === 'DIRECT_OLLAMA'}
+                          onChange={() => setLocalEngine('DIRECT_OLLAMA')}
+                          className="mt-0.5 accent-teal-600"
+                        />
+                        <span>
+                          <strong className="text-slate-900">내 PC Ollama 직접 연결 (권장 · Java 불필요)</strong>
+                          <span className="block text-[11px] text-slate-500">
+                            웹페이지에서 내 PC의 <code>localhost:11434</code> Ollama를 바로 호출해 CPU/GPU로 분석합니다.
+                          </span>
+                        </span>
+                      </label>
+
+                      <label className="flex items-start gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="localEngine"
+                          checked={localConfig.engine === 'LOCAL_BACKEND'}
+                          onChange={() => setLocalEngine('LOCAL_BACKEND')}
+                          className="mt-0.5 accent-teal-600"
+                        />
+                        <span>
+                          <strong className="text-slate-900">내 PC 로컬 백엔드 연결 (Java 21 + Ollama)</strong>
+                          <span className="block text-[11px] text-slate-500">
+                            로컬 <code>localhost:8080</code> 백엔드를 통해 좋아요 공개 링크·썸네일까지 내 PC Ollama로 분석합니다.
+                          </span>
+                        </span>
+                      </label>
+
+                      <label className="flex items-start gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="localEngine"
+                          checked={localConfig.engine === 'REGEX_ONLY'}
+                          onChange={() => setLocalEngine('REGEX_ONLY')}
+                          className="mt-0.5 accent-teal-600"
+                        />
+                        <span>
+                          <strong className="text-slate-900">브라우저 규칙만 간단 검사 (AI 미사용)</strong>
+                          <span className="block text-[11px] text-slate-500">
+                            Ollama 없이 브라우저 정규식·키워드만 빠르게 검사합니다(문맥 분석 불가).
+                          </span>
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {localConfig.engine === 'DIRECT_OLLAMA' && (
+                    <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 font-bold">
+                          {isProbingOllama ? (
+                            <RefreshCw className="h-3.5 w-3.5 animate-spin text-teal-600" />
+                          ) : ollamaProbe?.ok ? (
+                            <CheckCircle2 className="h-3.5 w-3.5 text-teal-600" />
+                          ) : (
+                            <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                          )}
+                          <span className={ollamaProbe?.ok ? 'text-teal-800' : 'text-amber-900'}>
+                            {isProbingOllama
+                              ? '내 PC Ollama 연결 확인 중…'
+                              : ollamaProbe?.ok
+                                ? '내 PC Ollama 연결됨 (로컬 리소스 사용)'
+                                : '내 PC Ollama 연결 필요'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isProbingOllama}
+                          onClick={() => void runOllamaProbe(localConfig.ollamaBaseUrl)}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                        >
+                          <RefreshCw className={`h-3 w-3 ${isProbingOllama ? 'animate-spin' : ''}`} />
+                          연결 다시 확인
+                        </button>
+                      </div>
+
+                      {ollamaProbe && (
+                        <p className={`text-[11px] leading-relaxed ${ollamaProbe.ok ? 'text-teal-700' : 'text-amber-900'}`}>
+                          {ollamaProbe.message}
+                        </p>
+                      )}
+
+                      {ollamaProbe?.ok && ollamaProbe.models.length > 0 && (
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-700 mb-1" htmlFor="local-ollama-model">
+                            사용할 내 PC 모델
+                          </label>
+                          <select
+                            id="local-ollama-model"
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900"
+                            value={localConfig.model}
+                            onChange={(e) =>
+                              setLocalConfig((prev) => ({ ...prev, model: e.target.value }))
+                            }
+                          >
+                            {ollamaProbe.models.map((m) => (
+                              <option key={m} value={m}>
+                                {m}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      {ollamaProbe && !ollamaProbe.ok && ollamaProbe.errorKind === 'UNREACHABLE_OR_CORS' && (
+                        <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-2.5 space-y-1.5">
+                          <p className="text-[11px] font-semibold text-amber-950">
+                            GitHub 웹페이지에서 내 PC Ollama에 연결하려면 PowerShell에서 아래 1줄 실행 후 Ollama를 재시작하세요:
+                          </p>
+                          <div className="flex items-center justify-between gap-2 rounded bg-slate-900 px-2.5 py-1.5 font-mono text-[10px] text-teal-200">
+                            <code className="break-all">{OLLAMA_CORS_WIN_CMD}</code>
+                            <button
+                              type="button"
+                              onClick={() => void copyCorsCmd()}
+                              className="inline-flex shrink-0 items-center gap-1 rounded bg-slate-800 px-2 py-0.5 text-[10px] font-sans font-semibold text-slate-200 hover:bg-slate-700"
+                            >
+                              {copiedCorsCmd ? <Check className="h-3 w-3 text-teal-400" /> : <Copy className="h-3 w-3" />}
+                              {copiedCorsCmd ? '복사됨' : '복사'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      <details className="text-[11px] text-slate-500">
+                        <summary className="cursor-pointer font-semibold text-slate-600">
+                          로컬 Ollama 주소 설정 (기본값: http://localhost:11434)
+                        </summary>
+                        <div className="mt-2 flex gap-1.5">
+                          <input
+                            type="text"
+                            className="flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
+                            value={localConfig.ollamaBaseUrl}
+                            onChange={(e) =>
+                              setLocalConfig((prev) => ({ ...prev, ollamaBaseUrl: e.target.value }))
+                            }
+                            placeholder="http://localhost:11434"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void runOllamaProbe(localConfig.ollamaBaseUrl)}
+                            className="rounded-md bg-teal-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-teal-700"
+                          >
+                            적용
+                          </button>
+                        </div>
+                      </details>
+                    </div>
+                  )}
+
+                  {localConfig.engine === 'LOCAL_BACKEND' && (
+                    <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-2">
+                      <label className="block text-[11px] font-bold text-slate-700" htmlFor="local-backend-url">
+                        내 PC 로컬 백엔드 주소 (AI_PROVIDER=ollama 실행 필수)
+                      </label>
+                      <input
+                        id="local-backend-url"
+                        type="text"
+                        className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                        value={localConfig.localBackendUrl}
+                        onChange={(e) =>
+                          setLocalConfig((prev) => ({ ...prev, localBackendUrl: e.target.value }))
+                        }
+                        placeholder="http://localhost:8080"
+                      />
+                      <p className="text-[11px] text-slate-500">
+                        원격 서버가 아닌 위 localhost 주소로만 요청합니다. GitHub 웹페이지에서 연결 시{' '}
+                        <code>FRONTEND_ORIGIN=https://joshuaheo.github.io</code> 설정이 필요합니다.
+                      </p>
+                    </div>
+                  )}
                 </div>
               </div>
             ) : (
@@ -437,6 +709,12 @@ export function ScopeConfirmStep({
               </p>
             )}
 
+            {requiresOllamaConnection && localGuideAcknowledged && (
+              <p className="notice notice-warning" role="status">
+                내 PC Ollama 연결이 확인되지 않아 시작할 수 없습니다. Ollama를 실행하고 ‘연결 다시 확인’을 누르거나, 위에서 다른 로컬 엔진을 선택해 주세요.
+              </p>
+            )}
+
             <button
               type="button"
               className="button button-primary button-full"
@@ -450,12 +728,13 @@ export function ScopeConfirmStep({
               <button
                 type="button"
                 className="button button-secondary button-full"
-                disabled={requiresConsent || requiresLocalGuide}
+                disabled={requiresConsent || requiresLocalGuide || requiresOllamaConnection}
                 onClick={() =>
                   onStartLikeAnalysis(
                     selectedLikes.map((i) => i.id),
                     mode,
-                    mode === 'BACKEND_API' ? demoToken : undefined
+                    mode === 'BACKEND_API' ? demoToken : undefined,
+                    mode === 'LOCAL_ONLY' ? localConfig : undefined
                   )
                 }
               >
@@ -486,6 +765,9 @@ export function ScopeConfirmStep({
         onAcknowledge={() => {
           setLocalGuideAcknowledged(true);
           setLocalAiGuideOpen(false);
+          if (localConfig.engine === 'DIRECT_OLLAMA') {
+            void runOllamaProbe(localConfig.ollamaBaseUrl);
+          }
         }}
         onDismiss={() => setLocalAiGuideOpen(false)}
       />

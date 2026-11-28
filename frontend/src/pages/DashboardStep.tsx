@@ -31,11 +31,13 @@ import { getLocalYear, getUserTimeZoneLabel, isLateNightLocal } from '../utils/f
 import { AnalysisProgressBanner } from '../components/AnalysisProgressBanner';
 import { ActivityCard } from '../components/ActivityCard';
 import { FocusCleanupMode } from '../components/FocusCleanupMode';
+import type { LocalAiConfig } from '../services/localOllamaClient';
 
 interface DashboardStepProps {
   items: ActivityItem[];
   initialTab?: 'COMMENTS' | 'LIKES';
   analysisMode: AnalysisMode;
+  localConfig?: LocalAiConfig;
   batches: BatchProgress[];
   isAnalyzing: boolean;
   wasCancelled: boolean;
@@ -67,6 +69,7 @@ export function DashboardStep({
   items,
   initialTab,
   analysisMode,
+  localConfig,
   batches,
   isAnalyzing,
   wasCancelled,
@@ -318,6 +321,7 @@ export function DashboardStep({
       {/* 4단계: 실시간 묶음 분석 진행률 배너 */}
       <AnalysisProgressBanner
         mode={analysisMode}
+        localConfig={localConfig}
         batches={batches}
         isAnalyzing={isAnalyzing}
         wasCancelled={wasCancelled}
