@@ -43,6 +43,7 @@ function chunkIds(ids: string[], size: number): string[][] {
 export function App() {
   // 기획서 8-1 #5: 모든 분석 결과와 정리 상태는 브라우저 현재 세션 메모리에만 유지합니다.
   const [step, setStep] = useState<AppStep>('UPLOAD');
+  const [dashboardInitialTab, setDashboardInitialTab] = useState<'COMMENTS' | 'LIKES' | undefined>(undefined);
   const [items, setItems] = useState<ActivityItem[]>([]);
   const [metrics, setMetrics] = useState<SessionMetrics>(INITIAL_METRICS);
 
@@ -289,16 +290,19 @@ export function App() {
 
   const handleStartAnalysis = ({
     selectedCommentIds,
+    selectedLikeIds,
     mode,
     simulateOneBatchFailure,
     demoToken,
   }: {
     selectedCommentIds: string[];
+    selectedLikeIds?: string[];
     mode: AnalysisMode;
     simulateOneBatchFailure: boolean;
     demoToken?: string;
   }) => {
     setAnalysisMode(mode);
+    setDashboardInitialTab('COMMENTS');
     backendTokenRef.current = mode === 'BACKEND_API' ? demoToken ?? '' : '';
     const selectedSet = new Set(selectedCommentIds);
 
@@ -343,7 +347,17 @@ export function App() {
 
     const failIdx =
       simulateOneBatchFailure && initialBatches.length >= 2 ? 1 : simulateOneBatchFailure ? 0 : null;
-    void executeBatches(initialBatches, mode, failIdx, true);
+    const session = sessionVersionRef.current;
+    void executeBatches(initialBatches, mode, failIdx, true).then(() => {
+      if (
+        selectedLikeIds &&
+        selectedLikeIds.length > 0 &&
+        session === sessionVersionRef.current &&
+        !abortControllerRef.current?.signal.aborted
+      ) {
+        void handleBatchLikeAnalysis(selectedLikeIds, 'FAST_BATCH');
+      }
+    });
   };
 
   const handleCancelAnalysis = () => {
@@ -645,12 +659,15 @@ export function App() {
             metrics={metrics}
             onBackToUpload={() => setStep('UPLOAD')}
             onStartAnalysis={handleStartAnalysis}
-            onStartLikeAnalysis={(likeIds) => {
-              setAnalysisMode('BACKEND_API');
+            onStartLikeAnalysis={(likeIds, mode, demoToken) => {
+              setAnalysisMode(mode);
+              backendTokenRef.current = mode === 'BACKEND_API' ? demoToken ?? '' : '';
+              setDashboardInitialTab('LIKES');
               setStep('DASHBOARD');
               void handleBatchLikeAnalysis(likeIds, 'FAST_BATCH');
             }}
             onSkipToDashboard={() => {
+              setDashboardInitialTab(undefined);
               setItems((prev) =>
                 prev.map((i) =>
                   i.type === 'COMMENT' && i.analysisStatus === 'PENDING'
@@ -668,6 +685,7 @@ export function App() {
           <div className="dashboard-intro"><span className="eyebrow">나의 활동 보관함</span><h1>다시 읽고, 나답게 정리해요.</h1><p className="muted">{analysisMode === 'PROTOTYPE_AI' ? '시연 분석 결과입니다. 실제 AI를 호출하지 않습니다.' : analysisMode === 'BACKEND_API' ? '실제 AI 분석 모드입니다. 결과는 Gemini가 반환한 분석을 기반으로 표시합니다.' : '브라우저에서 실행한 로컬 규칙 검사 결과입니다.'} 원본을 확인하고 정리 여부를 직접 결정하세요.</p></div>
           <DashboardStep
             items={items}
+            initialTab={dashboardInitialTab}
             analysisMode={analysisMode}
             batches={batches}
             isAnalyzing={isAnalyzing}
