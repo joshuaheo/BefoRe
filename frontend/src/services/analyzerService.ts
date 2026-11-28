@@ -9,7 +9,11 @@ import type {
   PersonalTasteTag,
 } from '../types/activity';
 import { CURRENT_POLICY_VERSION } from '../utils/fileParser';
-import { requestBackendAnalysis } from './backendClient';
+import {
+  requestBackendAnalysis,
+  requestBackendLikeAnalysis,
+  requestBackendLikeBatchAnalysis,
+} from './backendClient';
 
 /**
  * 댓글 분석 엔진 (묶음 단위 온라인 처리)
@@ -355,10 +359,82 @@ export async function analyzeBatch(params: {
 
 /**
  * 선택적 좋아요 콘텐츠 메타데이터 분석 (기획서 5-2절)
- * 사용자가 명시적으로 선택한 항목에 한해 실행하며,
- * 접근 불가 시 UNAVAILABLE(분석 불가)로 기록하고 안전 판정에 포함하지 않습니다.
+ * - 실제 업로드된 좋아요 항목(또는 BACKEND_API 모드)은 백엔드 POST /api/analyze/like를 호출하여
+ *   허용 도메인의 공개 링크 메타데이터·썸네일(확보 시)과 내보내기 파일 캡션을 AI로 분석합니다.
+ * - 접근 불가 시 UNAVAILABLE(분석 불가)로 기록하고 안전 판정에 포함하지 않습니다.
  */
-export async function analyzeOptionalLikeItem(item: ActivityItem): Promise<ActivityItem> {
+export async function analyzeOptionalLikeItem(
+  item: ActivityItem,
+  options?: {
+    useBackend?: boolean;
+    demoToken?: string;
+    signal?: AbortSignal;
+  }
+): Promise<ActivityItem> {
+  const shouldUseBackend =
+    options?.useBackend ?? (item.dataOrigin === 'UPLOADED' || !item.likeMetadataPreview);
+
+  if (shouldUseBackend) {
+    const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+    try {
+      const response = await requestBackendLikeAnalysis(
+        {
+          policyVersion: CURRENT_POLICY_VERSION,
+          id: item.id,
+          platform: item.platform,
+          originalUrl: item.originalUrl,
+          caption: item.likeCaption ?? item.content,
+          title: item.likeTitle,
+          hashtags: item.likeHashtags,
+          targetAuthor: item.targetAuthor,
+        },
+        {
+          apiBase,
+          demoToken: options?.demoToken,
+          signal: options?.signal,
+        }
+      );
+
+      return {
+        ...item,
+        analysisStatus: response.analysisStatus,
+        reviewPriority: response.reviewPriority,
+        categories: response.categories,
+        reason: response.reason,
+        evidence: response.evidence,
+        analysisScope: response.analysisScope,
+        policyVersion: response.policyVersion,
+        statusDetail: response.statusDetail ?? null,
+        likeAnalysisMeta: {
+          fetchedTitle: response.fetchedTitle ?? null,
+          fetchedDescription: response.fetchedDescription ?? null,
+          thumbnailAnalyzed: response.thumbnailAnalyzed,
+          linkAccessible: response.linkAccessible,
+        },
+        selectedForCleanup:
+          item.selectedForCleanup ||
+          response.reviewPriority === 'HIGH' ||
+          response.reviewPriority === 'MEDIUM',
+      };
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        throw error;
+      }
+      const message =
+        error instanceof Error ? error.message : '좋아요 콘텐츠 분석 중 오류가 발생했습니다.';
+      return {
+        ...item,
+        analysisStatus: 'FAILED',
+        reviewPriority: null,
+        categories: [],
+        reason: null,
+        evidence: [],
+        analysisScope: '좋아요 분석 호출 실패 (재시도 가능)',
+        statusDetail: message,
+      };
+    }
+  }
+
   await new Promise((r) => setTimeout(r, 420));
   const preview = item.likeMetadataPreview;
 
@@ -389,6 +465,88 @@ export async function analyzeOptionalLikeItem(item: ActivityItem): Promise<Activ
     evidence: isControversialTitle ? ['논란', '충격 단독'] : [],
     analysisScope: preview.scopeLabel || '제목 기준 (영상·이미지 전체 내용 미포함)',
   };
+}
+
+/**
+ * 좋아요 고속 묶음 분석 (최대 10건 단위)
+ * - 파일에 캡션·해시태그가 있는 항목은 텍스트 묶음으로 초고속 1차 분류합니다.
+ * - 파일 캡션이 없는 항목은 백엔드에서 자동으로 공개 링크·썸네일을 조회해 분석합니다.
+ */
+export async function analyzeLikeBatchFast(
+  items: ActivityItem[],
+  options?: {
+    useBackend?: boolean;
+    demoToken?: string;
+    signal?: AbortSignal;
+  }
+): Promise<ActivityItem[]> {
+  if (items.length === 0) return [];
+  const shouldUseBackend =
+    options?.useBackend ?? items.some((i) => i.dataOrigin === 'UPLOADED' || !i.likeMetadataPreview);
+
+  if (!shouldUseBackend) {
+    return Promise.all(items.map((item) => analyzeOptionalLikeItem(item, { useBackend: false })));
+  }
+
+  const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+  const requests = items.map((item) => ({
+    policyVersion: CURRENT_POLICY_VERSION,
+    id: item.id,
+    platform: item.platform,
+    originalUrl: item.originalUrl,
+    caption: item.likeCaption ?? item.content,
+    title: item.likeTitle,
+    hashtags: item.likeHashtags,
+    targetAuthor: item.targetAuthor,
+  }));
+
+  try {
+    const responses = await requestBackendLikeBatchAnalysis(CURRENT_POLICY_VERSION, requests, {
+      apiBase,
+      demoToken: options?.demoToken,
+      signal: options?.signal,
+    });
+    const resMap = new Map(responses.map((r) => [r.id, r]));
+    return items.map((item) => {
+      const r = resMap.get(item.id);
+      if (!r) return item;
+      return {
+        ...item,
+        analysisStatus: r.analysisStatus,
+        reviewPriority: r.reviewPriority,
+        categories: r.categories,
+        reason: r.reason,
+        evidence: r.evidence,
+        analysisScope: r.analysisScope,
+        policyVersion: r.policyVersion,
+        statusDetail: r.statusDetail ?? null,
+        likeAnalysisMeta: {
+          fetchedTitle: r.fetchedTitle ?? null,
+          fetchedDescription: r.fetchedDescription ?? null,
+          thumbnailAnalyzed: r.thumbnailAnalyzed,
+          linkAccessible: r.linkAccessible,
+        },
+        selectedForCleanup:
+          item.selectedForCleanup || r.reviewPriority === 'HIGH' || r.reviewPriority === 'MEDIUM',
+      };
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw error;
+    }
+    const message =
+      error instanceof Error ? error.message : '좋아요 묶음 분석 중 오류가 발생했습니다.';
+    return items.map((item) => ({
+      ...item,
+      analysisStatus: 'FAILED',
+      reviewPriority: null,
+      categories: [],
+      reason: null,
+      evidence: [],
+      analysisScope: '좋아요 묶음 분석 호출 실패 (재시도 가능)',
+      statusDetail: message,
+    }));
+  }
 }
 
 function delay(ms: number, signal: AbortSignal): Promise<void> {

@@ -12,6 +12,7 @@ import { parseExportFiles } from './utils/fileParser';
 import { buildDemoDataset } from './data/demoDataset';
 import {
   analyzeBatch,
+  analyzeLikeBatchFast,
   analyzeOptionalLikeItem,
   mergeAnalysisResult,
 } from './services/analyzerService';
@@ -62,6 +63,13 @@ export function App() {
   const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const likeAbortControllerRef = useRef<AbortController | null>(null);
+  const [likeBatchProgress, setLikeBatchProgress] = useState<{
+    running: boolean;
+    completed: number;
+    total: number;
+    mode: 'FAST_BATCH' | 'DEEP_LINK';
+  }>({ running: false, completed: 0, total: 0, mode: 'FAST_BATCH' });
   const sessionVersionRef = useRef(0);
   const backendTokenRef = useRef('');
   const itemsRef = useRef<ActivityItem[]>(items);
@@ -384,17 +392,212 @@ export function App() {
     const target = itemsRef.current.find((i) => i.id === id);
     if (!target) return;
     const sessionVersion = sessionVersionRef.current;
-    const updated = await analyzeOptionalLikeItem(target);
+    setItems((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, analysisStatus: 'ANALYZING', statusDetail: null } : item
+      )
+    );
+    const useBackend =
+      target.dataOrigin === 'UPLOADED' ||
+      analysisMode === 'BACKEND_API' ||
+      !target.likeMetadataPreview;
+    const updated = await analyzeOptionalLikeItem(target, {
+      useBackend,
+      demoToken: backendTokenRef.current,
+    });
     if (sessionVersion !== sessionVersionRef.current) return;
-    const { analysisStatus, reviewPriority, categories, reason, evidence, analysisScope, statusDetail } = updated;
-    setItems((prev) => prev.map((item) => item.id === id
-      ? { ...item, analysisStatus, reviewPriority, categories, reason, evidence, analysisScope, statusDetail }
-      : item));
+    const {
+      analysisStatus,
+      reviewPriority,
+      categories,
+      reason,
+      evidence,
+      analysisScope,
+      statusDetail,
+      likeAnalysisMeta,
+      selectedForCleanup,
+    } = updated;
+    setItems((prev) =>
+      prev.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              analysisStatus,
+              reviewPriority,
+              categories,
+              reason,
+              evidence,
+              analysisScope,
+              statusDetail,
+              likeAnalysisMeta,
+              selectedForCleanup,
+            }
+          : item
+      )
+    );
+  };
+
+  const handleBatchLikeAnalysis = async (
+    ids: string[],
+    batchMode: 'FAST_BATCH' | 'DEEP_LINK' = 'FAST_BATCH'
+  ) => {
+    if (ids.length === 0) return;
+    likeAbortControllerRef.current?.abort();
+    const controller = new AbortController();
+    likeAbortControllerRef.current = controller;
+    const sessionVersion = sessionVersionRef.current;
+    setLikeBatchProgress({ running: true, completed: 0, total: ids.length, mode: batchMode });
+
+    let completed = 0;
+
+    if (batchMode === 'FAST_BATCH') {
+      // 5건씩 묶어 고속 텍스트 분석 (캡션 없는 항목은 백엔드가 링크·썸네일 자동 조회)
+      const chunks = chunkIds(ids, 5);
+      for (const chunk of chunks) {
+        if (controller.signal.aborted || sessionVersion !== sessionVersionRef.current) break;
+        const idSet = new Set(chunk);
+        const batchItems = itemsRef.current.filter((i) => idSet.has(i.id));
+        if (batchItems.length === 0) continue;
+
+        setItems((prev) =>
+          prev.map((item) =>
+            idSet.has(item.id)
+              ? { ...item, analysisStatus: 'ANALYZING', statusDetail: null }
+              : item
+          )
+        );
+
+        const useBackend =
+          batchItems.some((t) => t.dataOrigin === 'UPLOADED' || !t.likeMetadataPreview) ||
+          analysisMode === 'BACKEND_API';
+
+        try {
+          const updatedList = await analyzeLikeBatchFast(batchItems, {
+            useBackend,
+            demoToken: backendTokenRef.current,
+            signal: controller.signal,
+          });
+          if (sessionVersion !== sessionVersionRef.current) break;
+          const updatedMap = new Map(updatedList.map((u) => [u.id, u]));
+          setItems((prev) =>
+            prev.map((item) => {
+              const u = updatedMap.get(item.id);
+              if (!u) return item;
+              return {
+                ...item,
+                analysisStatus: u.analysisStatus,
+                reviewPriority: u.reviewPriority,
+                categories: u.categories,
+                reason: u.reason,
+                evidence: u.evidence,
+                analysisScope: u.analysisScope,
+                statusDetail: u.statusDetail,
+                likeAnalysisMeta: u.likeAnalysisMeta,
+                selectedForCleanup: u.selectedForCleanup,
+              };
+            })
+          );
+        } catch (err) {
+          if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+            setItems((prev) =>
+              prev.map((item) =>
+                idSet.has(item.id) && item.analysisStatus === 'ANALYZING'
+                  ? { ...item, analysisStatus: 'NOT_REQUESTED' }
+                  : item
+              )
+            );
+            break;
+          }
+        }
+        completed += batchItems.length;
+        setLikeBatchProgress({ running: true, completed, total: ids.length, mode: batchMode });
+      }
+    } else {
+      for (const id of ids) {
+        if (controller.signal.aborted || sessionVersion !== sessionVersionRef.current) break;
+        const target = itemsRef.current.find((i) => i.id === id);
+        if (!target) continue;
+
+        setItems((prev) =>
+          prev.map((item) =>
+            item.id === id ? { ...item, analysisStatus: 'ANALYZING', statusDetail: null } : item
+          )
+        );
+
+        const useBackend =
+          target.dataOrigin === 'UPLOADED' ||
+          analysisMode === 'BACKEND_API' ||
+          !target.likeMetadataPreview;
+
+        try {
+          const updated = await analyzeOptionalLikeItem(target, {
+            useBackend,
+            demoToken: backendTokenRef.current,
+            signal: controller.signal,
+          });
+          if (sessionVersion !== sessionVersionRef.current) break;
+          const {
+            analysisStatus,
+            reviewPriority,
+            categories,
+            reason,
+            evidence,
+            analysisScope,
+            statusDetail,
+            likeAnalysisMeta,
+            selectedForCleanup,
+          } = updated;
+          setItems((prev) =>
+            prev.map((item) =>
+              item.id === id
+                ? {
+                    ...item,
+                    analysisStatus,
+                    reviewPriority,
+                    categories,
+                    reason,
+                    evidence,
+                    analysisScope,
+                    statusDetail,
+                    likeAnalysisMeta,
+                    selectedForCleanup,
+                  }
+                : item
+            )
+          );
+        } catch (err) {
+          if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+            setItems((prev) =>
+              prev.map((item) =>
+                item.id === id && item.analysisStatus === 'ANALYZING'
+                  ? { ...item, analysisStatus: 'NOT_REQUESTED' }
+                  : item
+              )
+            );
+            break;
+          }
+        }
+        completed++;
+        setLikeBatchProgress({ running: true, completed, total: ids.length, mode: batchMode });
+      }
+    }
+
+    if (likeAbortControllerRef.current === controller) {
+      likeAbortControllerRef.current = null;
+      setLikeBatchProgress((prev) => ({ ...prev, running: false }));
+    }
+  };
+
+  const handleCancelLikeBatch = () => {
+    likeAbortControllerRef.current?.abort();
   };
 
   const handleConfirmClearSession = () => {
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
+    likeAbortControllerRef.current?.abort();
+    likeAbortControllerRef.current = null;
+    setLikeBatchProgress({ running: false, completed: 0, total: 0, mode: 'FAST_BATCH' });
     sessionVersionRef.current++;
     setItems([]);
     backendTokenRef.current = '';
@@ -415,7 +618,7 @@ export function App() {
       <Header
         currentStep={step}
         hasData={items.length > 0}
-        isAnalyzing={isAnalyzing}
+        isAnalyzing={isAnalyzing || likeBatchProgress.running}
         onStepNavigate={(nextStep) => setStep(nextStep)}
         onOpenExportGuide={() => setExportGuideOpen(true)}
         onOpenTransparency={() => setTransparencyOpen(true)}
@@ -442,6 +645,11 @@ export function App() {
             metrics={metrics}
             onBackToUpload={() => setStep('UPLOAD')}
             onStartAnalysis={handleStartAnalysis}
+            onStartLikeAnalysis={(likeIds) => {
+              setAnalysisMode('BACKEND_API');
+              setStep('DASHBOARD');
+              void handleBatchLikeAnalysis(likeIds, 'FAST_BATCH');
+            }}
             onSkipToDashboard={() => {
               setItems((prev) =>
                 prev.map((i) =>
@@ -474,7 +682,10 @@ export function App() {
             onMarkOriginalOpened={handleMarkOriginalOpened}
             onRecordSourceCleanup={handleRecordSourceCleanup}
             onRequestOptionalLikeAnalysis={handleRequestOptionalLikeAnalysis}
-            onGoToScope={() => { if (!isAnalyzing) setStep('SCOPE'); }}
+            onBatchLikeAnalysis={handleBatchLikeAnalysis}
+            onCancelLikeBatch={handleCancelLikeBatch}
+            likeBatchProgress={likeBatchProgress}
+            onGoToScope={() => { if (!isAnalyzing && !likeBatchProgress.running) setStep('SCOPE'); }}
           />
           </>
         )}

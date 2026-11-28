@@ -48,6 +48,14 @@ interface DashboardStepProps {
   onMarkOriginalOpened: (id: string) => void;
   onRecordSourceCleanup: (id: string, action: 'DELETED' | 'PRIVATE') => void;
   onRequestOptionalLikeAnalysis: (id: string) => Promise<void>;
+  onBatchLikeAnalysis?: (ids: string[], mode?: 'FAST_BATCH' | 'DEEP_LINK') => Promise<void>;
+  onCancelLikeBatch?: () => void;
+  likeBatchProgress?: {
+    running: boolean;
+    completed: number;
+    total: number;
+    mode: 'FAST_BATCH' | 'DEEP_LINK';
+  };
   onGoToScope: () => void;
 }
 
@@ -70,16 +78,24 @@ export function DashboardStep({
   onMarkOriginalOpened,
   onRecordSourceCleanup,
   onRequestOptionalLikeAnalysis,
+  onBatchLikeAnalysis,
+  onCancelLikeBatch,
+  likeBatchProgress,
   onGoToScope,
 }: DashboardStepProps) {
-  const [mainTab, setMainTab] = useState<MainTab>('COMMENTS');
+  const [mainTab, setMainTab] = useState<MainTab>(() => {
+    const hasComments = items.some((i) => i.type === 'COMMENT');
+    const hasLikes = items.some((i) => i.type === 'LIKE');
+    return !hasComments && hasLikes ? 'LIKES' : 'COMMENTS';
+  });
   const [focusMode, setFocusMode] = useState(false);
 
-  // 검색 & 필터 상태
+  // 검색 & 필터 상태 (댓글·좋아요 우선순위 필터를 완전히 분리해 동시 업로드 시 간섭 방지)
   const [searchQuery, setSearchQuery] = useState('');
   const [page, setPage] = useState(1);
   const [platformFilter, setPlatformFilter] = useState<'ALL' | Platform>('ALL');
-  const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>('ALL');
+  const [commentPriorityFilter, setCommentPriorityFilter] = useState<PriorityFilter>('ALL');
+  const [likePriorityFilter, setLikePriorityFilter] = useState<PriorityFilter>('ALL');
   const [analysisStatusFilter, setAnalysisStatusFilter] = useState<'ALL' | AnalysisStatus>('ALL');
   const [actionStatusFilter, setActionStatusFilter] = useState<'ALL' | ActionStatus>('ALL');
 
@@ -92,7 +108,7 @@ export function DashboardStep({
   const [selectedTasteTag, setSelectedTasteTag] = useState<'ALL_TASTE' | PersonalTasteTag>('ALL_TASTE');
 
   const userTimeZone = useMemo(() => getUserTimeZoneLabel(), []);
-  useEffect(() => { setPage(1); }, [searchQuery, mainTab, platformFilter, priorityFilter, analysisStatusFilter, actionStatusFilter, beforeYear, lateNightOnly, tasteFilterEnabled, selectedTasteTag]);
+  useEffect(() => { setPage(1); }, [searchQuery, mainTab, platformFilter, commentPriorityFilter, likePriorityFilter, analysisStatusFilter, actionStatusFilter, beforeYear, lateNightOnly, tasteFilterEnabled, selectedTasteTag]);
 
   // === 엄격히 분리된 통계 집계 (기획서 4-3, 4-4, 7-3, 11-3) ===
   const stats = useMemo(() => {
@@ -113,6 +129,21 @@ export function DashboardStep({
     const high = succeeded.filter((c) => c.reviewPriority === 'HIGH');
     const medium = succeeded.filter((c) => c.reviewPriority === 'MEDIUM');
     const low = succeeded.filter((c) => c.reviewPriority === 'LOW');
+
+    // 좋아요 선택 분석 집계 (댓글 유해 통계와 완전히 분리)
+    const likeSucceeded = likes.filter((l) => l.analysisStatus === 'SUCCEEDED');
+    const likeUndetermined = likes.filter((l) => l.analysisStatus === 'UNDETERMINED');
+    const likeUnavailable = likes.filter((l) => l.analysisStatus === 'UNAVAILABLE');
+    const likeFailed = likes.filter((l) => l.analysisStatus === 'FAILED');
+    const likeNotAnalyzed = likes.filter(
+      (l) =>
+        l.analysisStatus === 'PENDING' ||
+        l.analysisStatus === 'ANALYZING' ||
+        l.analysisStatus === 'NOT_REQUESTED'
+    );
+    const likeHigh = likeSucceeded.filter((l) => l.reviewPriority === 'HIGH');
+    const likeMedium = likeSucceeded.filter((l) => l.reviewPriority === 'MEDIUM');
+    const likeLow = likeSucceeded.filter((l) => l.reviewPriority === 'LOW');
 
     // 개인 취향 후보 (유해 통계 미포함, 별도 참조용)
     const tasteTagged = comments.filter((c) => c.tasteTags.length > 0);
@@ -135,6 +166,14 @@ export function DashboardStep({
       highCount: high.length,
       mediumCount: medium.length,
       lowCount: low.length,
+      likeSucceededCount: likeSucceeded.length,
+      likeUndeterminedCount: likeUndetermined.length,
+      likeUnavailableCount: likeUnavailable.length,
+      likeFailedCount: likeFailed.length,
+      likeNotAnalyzedCount: likeNotAnalyzed.length,
+      likeHighCount: likeHigh.length,
+      likeMediumCount: likeMedium.length,
+      likeLowCount: likeLow.length,
       tasteTaggedCount: tasteTagged.length,
       cleanupTargetCount: cleanupTargets.length,
       cleanupDoneInTargetsCount: cleanupDoneInTargets.length,
@@ -159,17 +198,18 @@ export function DashboardStep({
 
       if (platformFilter !== 'ALL' && item.platform !== platformFilter) return false;
 
-      if (mainTab === 'COMMENTS') {
-        if (priorityFilter === 'HIGH' && !(item.analysisStatus === 'SUCCEEDED' && item.reviewPriority === 'HIGH')) {
+      if (mainTab === 'COMMENTS' || mainTab === 'LIKES') {
+        const activePriority = mainTab === 'COMMENTS' ? commentPriorityFilter : likePriorityFilter;
+        if (activePriority === 'HIGH' && !(item.analysisStatus === 'SUCCEEDED' && item.reviewPriority === 'HIGH')) {
           return false;
         }
-        if (priorityFilter === 'MEDIUM' && !(item.analysisStatus === 'SUCCEEDED' && item.reviewPriority === 'MEDIUM')) {
+        if (activePriority === 'MEDIUM' && !(item.analysisStatus === 'SUCCEEDED' && item.reviewPriority === 'MEDIUM')) {
           return false;
         }
-        if (priorityFilter === 'LOW' && !(item.analysisStatus === 'SUCCEEDED' && item.reviewPriority === 'LOW')) {
+        if (activePriority === 'LOW' && !(item.analysisStatus === 'SUCCEEDED' && item.reviewPriority === 'LOW')) {
           return false;
         }
-        if (priorityFilter === 'NULL_STATUS' && item.analysisStatus === 'SUCCEEDED') {
+        if (activePriority === 'NULL_STATUS' && item.analysisStatus === 'SUCCEEDED') {
           return false;
         }
       }
@@ -237,7 +277,8 @@ export function DashboardStep({
     items,
     mainTab,
     platformFilter,
-    priorityFilter,
+    commentPriorityFilter,
+    likePriorityFilter,
     analysisStatusFilter,
     actionStatusFilter,
     beforeYear,
@@ -259,7 +300,8 @@ export function DashboardStep({
   const resetFilters = () => {
     setSearchQuery('');
     setPlatformFilter('ALL');
-    setPriorityFilter('ALL');
+    setCommentPriorityFilter('ALL');
+    setLikePriorityFilter('ALL');
     setAnalysisStatusFilter('ALL');
     setActionStatusFilter('ALL');
     setBeforeYear('ALL');
@@ -283,126 +325,317 @@ export function DashboardStep({
         onRetryFailedBatches={onRetryFailedBatches}
       />
 
-      {/* 상단 통계 & 정리 진행률 요약 (댓글 분석 통계 / 좋아요 / 진행률 명확 분리) */}
+      {/* 상단 통계 & 정리 진행률 요약 (댓글 분석 통계 / 좋아요 분석 현황 / 진행률 명확 분리) */}
       <section className="grid gap-4 lg:grid-cols-12">
-        {/* 댓글 검토 우선순위 & 분석 상태 통계 */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs lg:col-span-8">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h1 className="text-base font-bold text-slate-900">
-                댓글 검토 요약 (총 {stats.totalComments}건)
-              </h1>
-              <p className="mt-0.5 text-xs text-slate-500">
-                분석 성공 {stats.succeededCount} · 판단 보류 {stats.undeterminedCount} · 분석 실패{' '}
-                {stats.failedCount} · 미분석 {stats.notAnalyzedCount} —{' '}
-                <strong className="font-semibold text-slate-700">
-                  좋아요({stats.totalLikes}건) 및 취향 필터는 이 통계에 합산하지 않습니다.
-                </strong>
-              </p>
+        <div className="space-y-4 lg:col-span-8">
+          {/* 댓글 검토 우선순위 & 분석 상태 통계 (항상 표시하여 기존 틀 유지) */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h1 className="text-base font-bold text-slate-900">
+                  댓글 검토 요약 (총 {stats.totalComments}건)
+                </h1>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  분석 성공 {stats.succeededCount} · 판단 보류 {stats.undeterminedCount} · 분석 실패{' '}
+                  {stats.failedCount} · 미분석 {stats.notAnalyzedCount} —{' '}
+                  <strong className="font-semibold text-slate-700">
+                    좋아요({stats.totalLikes}건) 및 취향 필터는 이 통계에 합산하지 않습니다.
+                  </strong>
+                </p>
+              </div>
+
+              <button
+                type="button"
+                disabled={isAnalyzing || Boolean(likeBatchProgress?.running)}
+                onClick={onGoToScope}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45"
+              >
+                분석 범위 다시 설정
+              </button>
             </div>
 
-            <button
-              type="button"
-              disabled={isAnalyzing}
-              onClick={onGoToScope}
-              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-            >
-              분석 범위 다시 설정
-            </button>
+            <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setMainTab('COMMENTS');
+                  setFocusMode(false);
+                  setCommentPriorityFilter((p) => (mainTab === 'COMMENTS' && p === 'HIGH' ? 'ALL' : 'HIGH'));
+                }}
+                className={`rounded-xl border p-3 text-left transition ${
+                  commentPriorityFilter === 'HIGH' && mainTab === 'COMMENTS'
+                    ? 'border-rose-400 bg-rose-50 ring-2 ring-rose-200'
+                    : 'border-rose-200/80 bg-rose-50/40 hover:bg-rose-50'
+                }`}
+              >
+                <div className="flex items-center gap-1 text-sm font-bold text-rose-700">
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  우선 검토
+                </div>
+                <p className="mt-1 text-2xl font-extrabold text-rose-900 tabular-nums">
+                  {stats.highCount}
+                </p>
+                <p className="text-xs text-rose-700/80">강한 표현·개인정보 후보</p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMainTab('COMMENTS');
+                  setFocusMode(false);
+                  setCommentPriorityFilter((p) => (mainTab === 'COMMENTS' && p === 'MEDIUM' ? 'ALL' : 'MEDIUM'));
+                }}
+                className={`rounded-xl border p-3 text-left transition ${
+                  commentPriorityFilter === 'MEDIUM' && mainTab === 'COMMENTS'
+                    ? 'border-amber-400 bg-amber-50 ring-2 ring-amber-200'
+                    : 'border-amber-200/80 bg-amber-50/40 hover:bg-amber-50'
+                }`}
+              >
+                <div className="flex items-center gap-1 text-sm font-bold text-amber-800">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  검토 권장
+                </div>
+                <p className="mt-1 text-2xl font-extrabold text-amber-950 tabular-nums">
+                  {stats.mediumCount}
+                </p>
+                <p className="text-xs text-amber-800/80">문맥 직접 확인 필요</p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMainTab('COMMENTS');
+                  setFocusMode(false);
+                  setCommentPriorityFilter((p) => (mainTab === 'COMMENTS' && p === 'LOW' ? 'ALL' : 'LOW'));
+                }}
+                className={`rounded-xl border p-3 text-left transition ${
+                  commentPriorityFilter === 'LOW' && mainTab === 'COMMENTS'
+                    ? 'border-slate-400 bg-slate-100 ring-2 ring-slate-200'
+                    : 'border-slate-200 bg-slate-50/60 hover:bg-slate-100'
+                }`}
+              >
+                <div className="text-sm font-bold text-slate-700">낮은 우선순위</div>
+                <p className="mt-1 text-2xl font-extrabold text-slate-900 tabular-nums">
+                  {stats.lowCount}
+                </p>
+                <p className="text-xs text-slate-500">신호 적음 (안전 보장 아님)</p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMainTab('COMMENTS');
+                  setFocusMode(false);
+                  setCommentPriorityFilter((p) =>
+                    mainTab === 'COMMENTS' && p === 'NULL_STATUS' ? 'ALL' : 'NULL_STATUS'
+                  );
+                }}
+                className={`rounded-xl border p-3 text-left transition ${
+                  commentPriorityFilter === 'NULL_STATUS' && mainTab === 'COMMENTS'
+                    ? 'border-violet-400 bg-violet-50 ring-2 ring-violet-200'
+                    : 'border-violet-200/70 bg-violet-50/35 hover:bg-violet-50'
+                }`}
+              >
+                <div className="flex items-center gap-1 text-sm font-bold text-violet-800">
+                  <AlertCircle className="h-3.5 w-3.5" />
+                  보류·실패·미분석
+                </div>
+                <p className="mt-1 text-2xl font-extrabold text-violet-950 tabular-nums">
+                  {stats.undeterminedCount + stats.failedCount + stats.notAnalyzedCount}
+                </p>
+                <p className="text-xs text-violet-800/80">
+                  보류 {stats.undeterminedCount} · 실패 {stats.failedCount} · 미분석 {stats.notAnalyzedCount}
+                </p>
+              </button>
+            </div>
           </div>
 
-          <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <button
-              type="button"
-              onClick={() => {
-                setMainTab('COMMENTS');
-                setFocusMode(false);
-                setPriorityFilter((p) => (p === 'HIGH' ? 'ALL' : 'HIGH'));
-              }}
-              className={`rounded-xl border p-3 text-left transition ${
-                priorityFilter === 'HIGH' && mainTab === 'COMMENTS'
-                  ? 'border-rose-400 bg-rose-50 ring-2 ring-rose-200'
-                  : 'border-rose-200/80 bg-rose-50/40 hover:bg-rose-50'
-              }`}
-            >
-              <div className="flex items-center gap-1 text-sm font-bold text-rose-700">
-                <ShieldAlert className="h-3.5 w-3.5" />
-                우선 검토
-              </div>
-              <p className="mt-1 text-2xl font-extrabold text-rose-900 tabular-nums">
-                {stats.highCount}
-              </p>
-              <p className="text-xs text-rose-700/80">강한 표현·개인정보 후보</p>
-            </button>
+          {/* 좋아요 검토 요약 (댓글 통계와 완전히 분리된 별도 상단 현황 패널) */}
+          {stats.totalLikes > 0 && (() => {
+            const allUnanalyzedLikeIds = items
+              .filter(
+                (i) =>
+                  i.type === 'LIKE' &&
+                  (i.analysisStatus === 'NOT_REQUESTED' || i.analysisStatus === 'FAILED')
+              )
+              .map((i) => i.id);
+            const likeProgressPct =
+              likeBatchProgress && likeBatchProgress.total > 0
+                ? Math.min(100, Math.round((likeBatchProgress.completed / likeBatchProgress.total) * 100))
+                : 0;
 
-            <button
-              type="button"
-              onClick={() => {
-                setMainTab('COMMENTS');
-                setFocusMode(false);
-                setPriorityFilter((p) => (p === 'MEDIUM' ? 'ALL' : 'MEDIUM'));
-              }}
-              className={`rounded-xl border p-3 text-left transition ${
-                priorityFilter === 'MEDIUM' && mainTab === 'COMMENTS'
-                  ? 'border-amber-400 bg-amber-50 ring-2 ring-amber-200'
-                  : 'border-amber-200/80 bg-amber-50/40 hover:bg-amber-50'
-              }`}
-            >
-              <div className="flex items-center gap-1 text-sm font-bold text-amber-800">
-                <AlertTriangle className="h-3.5 w-3.5" />
-                검토 권장
-              </div>
-              <p className="mt-1 text-2xl font-extrabold text-amber-950 tabular-nums">
-                {stats.mediumCount}
-              </p>
-              <p className="text-xs text-amber-800/80">문맥 직접 확인 필요</p>
-            </button>
+            return (
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="flex items-center gap-1.5 text-base font-bold text-slate-900">
+                      <Heart className="h-4 w-4 text-rose-500" />
+                      좋아요 검토 요약 (총 {stats.totalLikes}건)
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      분석 성공 {stats.likeSucceededCount} · 판단 보류 {stats.likeUndeterminedCount} · 분석 불가{' '}
+                      {stats.likeUnavailableCount} · 분석 실패 {stats.likeFailedCount} · 미분석{' '}
+                      {stats.likeNotAnalyzedCount} —{' '}
+                      <strong className="font-semibold text-slate-700">
+                        댓글 유해 통계와 별도 집계
+                      </strong>
+                    </p>
+                  </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setMainTab('COMMENTS');
-                setFocusMode(false);
-                setPriorityFilter((p) => (p === 'LOW' ? 'ALL' : 'LOW'));
-              }}
-              className={`rounded-xl border p-3 text-left transition ${
-                priorityFilter === 'LOW' && mainTab === 'COMMENTS'
-                  ? 'border-slate-400 bg-slate-100 ring-2 ring-slate-200'
-                  : 'border-slate-200 bg-slate-50/60 hover:bg-slate-100'
-              }`}
-            >
-              <div className="text-sm font-bold text-slate-700">낮은 우선순위</div>
-              <p className="mt-1 text-2xl font-extrabold text-slate-900 tabular-nums">
-                {stats.lowCount}
-              </p>
-              <p className="text-xs text-slate-500">신호 적음 (안전 보장 아님)</p>
-            </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {onBatchLikeAnalysis &&
+                      (likeBatchProgress?.running ? (
+                        <button
+                          type="button"
+                          onClick={onCancelLikeBatch}
+                          className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                        >
+                          좋아요 분석 중단 ({likeBatchProgress.completed}/{likeBatchProgress.total})
+                        </button>
+                      ) : (
+                        allUnanalyzedLikeIds.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={isAnalyzing}
+                            title={isAnalyzing ? '댓글 분석이 끝난 뒤 실행할 수 있습니다.' : undefined}
+                            onClick={() => {
+                              setMainTab('LIKES');
+                              setFocusMode(false);
+                              void onBatchLikeAnalysis(allUnanalyzedLikeIds, 'FAST_BATCH');
+                            }}
+                            className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-45"
+                          >
+                            {isAnalyzing
+                              ? '댓글 분석 완료 후 실행 가능'
+                              : `미분석 전체 고속 AI 분석 (${allUnanalyzedLikeIds.length}건)`}
+                          </button>
+                        )
+                      ))}
+                  </div>
+                </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setMainTab('COMMENTS');
-                setFocusMode(false);
-                setPriorityFilter((p) => (p === 'NULL_STATUS' ? 'ALL' : 'NULL_STATUS'));
-              }}
-              className={`rounded-xl border p-3 text-left transition ${
-                priorityFilter === 'NULL_STATUS' && mainTab === 'COMMENTS'
-                  ? 'border-violet-400 bg-violet-50 ring-2 ring-violet-200'
-                  : 'border-violet-200/70 bg-violet-50/35 hover:bg-violet-50'
-              }`}
-            >
-              <div className="flex items-center gap-1 text-sm font-bold text-violet-800">
-                <AlertCircle className="h-3.5 w-3.5" />
-                보류·실패·미분석
+                {likeBatchProgress?.running && (
+                  <div className="mt-3 rounded-xl border border-teal-200 bg-teal-50/60 p-3">
+                    <div className="flex items-center justify-between text-xs font-semibold text-teal-900 tabular-nums">
+                      <span>
+                        {likeBatchProgress.mode === 'FAST_BATCH'
+                          ? '좋아요 캡션·해시태그 고속 묶음 AI 분석 진행 중 (5건 단위)'
+                          : '좋아요 공개 링크·썸네일 정밀 AI 분석 진행 중'}
+                      </span>
+                      <span>
+                        {likeBatchProgress.completed} / {likeBatchProgress.total}건 ({likeProgressPct}%)
+                      </span>
+                    </div>
+                    <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-teal-100">
+                      <div
+                        className="h-full rounded-full bg-teal-600 transition-all duration-300"
+                        style={{ width: `${likeProgressPct}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMainTab('LIKES');
+                      setFocusMode(false);
+                      setLikePriorityFilter((p) => (mainTab === 'LIKES' && p === 'HIGH' ? 'ALL' : 'HIGH'));
+                    }}
+                    className={`rounded-xl border p-3 text-left transition ${
+                      likePriorityFilter === 'HIGH' && mainTab === 'LIKES'
+                        ? 'border-rose-400 bg-rose-50 ring-2 ring-rose-200'
+                        : 'border-rose-200/80 bg-rose-50/40 hover:bg-rose-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1 text-sm font-bold text-rose-700">
+                      <ShieldAlert className="h-3.5 w-3.5" />
+                      우선 검토
+                    </div>
+                    <p className="mt-1 text-2xl font-extrabold text-rose-900 tabular-nums">
+                      {stats.likeHighCount}
+                    </p>
+                    <p className="text-xs text-rose-700/80">논란·강한 뉘앙스 후보</p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMainTab('LIKES');
+                      setFocusMode(false);
+                      setLikePriorityFilter((p) => (mainTab === 'LIKES' && p === 'MEDIUM' ? 'ALL' : 'MEDIUM'));
+                    }}
+                    className={`rounded-xl border p-3 text-left transition ${
+                      likePriorityFilter === 'MEDIUM' && mainTab === 'LIKES'
+                        ? 'border-amber-400 bg-amber-50 ring-2 ring-amber-200'
+                        : 'border-amber-200/80 bg-amber-50/40 hover:bg-amber-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1 text-sm font-bold text-amber-800">
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      검토 권장
+                    </div>
+                    <p className="mt-1 text-2xl font-extrabold text-amber-950 tabular-nums">
+                      {stats.likeMediumCount}
+                    </p>
+                    <p className="text-xs text-amber-800/80">직접 확인 권장</p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMainTab('LIKES');
+                      setFocusMode(false);
+                      setLikePriorityFilter((p) => (mainTab === 'LIKES' && p === 'LOW' ? 'ALL' : 'LOW'));
+                    }}
+                    className={`rounded-xl border p-3 text-left transition ${
+                      likePriorityFilter === 'LOW' && mainTab === 'LIKES'
+                        ? 'border-slate-400 bg-slate-100 ring-2 ring-slate-200'
+                        : 'border-slate-200 bg-slate-50/60 hover:bg-slate-100'
+                    }`}
+                  >
+                    <div className="text-sm font-bold text-slate-700">낮은 우선순위</div>
+                    <p className="mt-1 text-2xl font-extrabold text-slate-900 tabular-nums">
+                      {stats.likeLowCount}
+                    </p>
+                    <p className="text-xs text-slate-500">신호 적음 (영상 전체 미포함)</p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMainTab('LIKES');
+                      setFocusMode(false);
+                      setLikePriorityFilter((p) =>
+                        mainTab === 'LIKES' && p === 'NULL_STATUS' ? 'ALL' : 'NULL_STATUS'
+                      );
+                    }}
+                    className={`rounded-xl border p-3 text-left transition ${
+                      likePriorityFilter === 'NULL_STATUS' && mainTab === 'LIKES'
+                        ? 'border-violet-400 bg-violet-50 ring-2 ring-violet-200'
+                        : 'border-violet-200/70 bg-violet-50/35 hover:bg-violet-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1 text-sm font-bold text-violet-800">
+                      <AlertCircle className="h-3.5 w-3.5" />
+                      보류·불가·미분석
+                    </div>
+                    <p className="mt-1 text-2xl font-extrabold text-violet-950 tabular-nums">
+                      {stats.likeUndeterminedCount +
+                        stats.likeUnavailableCount +
+                        stats.likeFailedCount +
+                        stats.likeNotAnalyzedCount}
+                    </p>
+                    <p className="text-xs text-violet-800/80">
+                      보류 {stats.likeUndeterminedCount} · 불가 {stats.likeUnavailableCount} · 실패{' '}
+                      {stats.likeFailedCount} · 미분석 {stats.likeNotAnalyzedCount}
+                    </p>
+                  </button>
+                </div>
               </div>
-              <p className="mt-1 text-2xl font-extrabold text-violet-950 tabular-nums">
-                {stats.undeterminedCount + stats.failedCount + stats.notAnalyzedCount}
-              </p>
-              <p className="text-xs text-violet-800/80">
-                보류 {stats.undeterminedCount} · 실패 {stats.failedCount} · 미분석 {stats.notAnalyzedCount}
-              </p>
-            </button>
-          </div>
+            );
+          })()}
         </div>
 
         {/* 수동 정리 진행률 트래커 (기획서 6장: 분모 명시, 0건 별도 안내) */}
@@ -497,7 +730,7 @@ export function DashboardStep({
                 aria-pressed={mainTab === 'EMBARRASSING'}
                 onClick={() => {
                   setMainTab('EMBARRASSING');
-                  setPriorityFilter('ALL');
+                  setCommentPriorityFilter('ALL');
                   setAnalysisStatusFilter('ALL');
                   setTasteFilterEnabled(false);
                 }}
@@ -570,21 +803,99 @@ export function DashboardStep({
             </div>
           )}
 
-          {/* 좋아요 탭 안내 배너 (기획서 5장) */}
-          {mainTab === 'LIKES' && (
-            <div className="flex items-start gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-relaxed text-slate-700">
-              <Info className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" />
-              <div>
-                <p className="font-bold text-slate-900">
-                  좋아요 목록 안내 (기본 상태: 분석 대상 아님)
-                </p>
-                <p className="mt-0.5">
-                  좋아요를 눌렀다는 사실만으로 성향·의도·유해성을 판단하지 않으며, 댓글 위험도 통계에 포함하지 않습니다.
-                  원본으로 이동해 직접 좋아요를 취소하거나, 원하는 항목만 <strong>‘선택적 메타데이터 확인’</strong>을 눌러 공개 제목·설명 범위의 참고 정보를 확인할 수 있습니다.
-                </p>
+          {/* 좋아요 탭 안내 배너 및 선택적 로컬/백엔드 AI 분석 컨트롤 (기획서 5장) */}
+          {mainTab === 'LIKES' && (() => {
+            const allUnanalyzedLikeIds = items
+              .filter(
+                (i) =>
+                  i.type === 'LIKE' &&
+                  (i.analysisStatus === 'NOT_REQUESTED' || i.analysisStatus === 'FAILED')
+              )
+              .map((i) => i.id);
+            const pageUnanalyzedLikeIds = visibleItems
+              .filter(
+                (i) =>
+                  i.type === 'LIKE' &&
+                  (i.analysisStatus === 'NOT_REQUESTED' || i.analysisStatus === 'FAILED')
+              )
+              .map((i) => i.id);
+            const deepLinkCandidateIds = visibleItems
+              .filter(
+                (i) =>
+                  i.type === 'LIKE' &&
+                  Boolean(i.originalUrl) &&
+                  !i.likeAnalysisMeta?.thumbnailAnalyzed
+              )
+              .slice(0, 5)
+              .map((i) => i.id);
+
+            return (
+              <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-relaxed text-slate-700">
+                <div className="flex items-start gap-2.5">
+                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" />
+                  <div>
+                    <p className="font-bold text-slate-900">
+                      좋아요 2단계 AI 필터링 안내 (댓글 통계와 별도)
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-600">
+                      <strong>1) 고속 묶음 AI 분석</strong>: 파일에 포함된 캡션·해시태그를 5건씩 묶어 빠르게 전체 1차 분류합니다. (캡션이 없는 항목은 공개 링크·썸네일을 자동 조회) ·{' '}
+                      <strong>2) 링크·썸네일 정밀 분석</strong>: 공개 링크의 OpenGraph 캡션과 대표 썸네일 이미지까지 로컬 멀티모달 AI로 정밀 검토합니다. (로그인 우회·영상 전체 재생은 수행하지 않으며 접근 제한 항목은 ‘분석 불가’로 표시)
+                    </p>
+                  </div>
+                </div>
+
+                {onBatchLikeAnalysis && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 pt-3">
+                    {likeBatchProgress?.running ? (
+                      <div className="flex w-full flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-teal-800 tabular-nums">
+                          {likeBatchProgress.mode === 'FAST_BATCH' ? '고속 묶음' : '링크·썸네일 정밀'} AI 분석 중 (
+                          {likeBatchProgress.completed} / {likeBatchProgress.total}건)…
+                        </span>
+                        <button
+                          type="button"
+                          onClick={onCancelLikeBatch}
+                          className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                        >
+                          분석 중단
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={isAnalyzing || allUnanalyzedLikeIds.length === 0}
+                          title={isAnalyzing ? '댓글 분석이 끝난 뒤 실행할 수 있습니다.' : undefined}
+                          onClick={() => void onBatchLikeAnalysis(allUnanalyzedLikeIds, 'FAST_BATCH')}
+                          className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-45"
+                        >
+                          미분석 전체 고속 AI 분석 ({allUnanalyzedLikeIds.length}건)
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isAnalyzing || pageUnanalyzedLikeIds.length === 0}
+                          title={isAnalyzing ? '댓글 분석이 끝난 뒤 실행할 수 있습니다.' : undefined}
+                          onClick={() => void onBatchLikeAnalysis(pageUnanalyzedLikeIds, 'FAST_BATCH')}
+                          className="rounded-lg border border-teal-300 bg-white px-3 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-50 disabled:opacity-45"
+                        >
+                          현재 페이지 고속 AI 분석 ({pageUnanalyzedLikeIds.length}건)
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isAnalyzing || deepLinkCandidateIds.length === 0}
+                          title={isAnalyzing ? '댓글 분석이 끝난 뒤 실행할 수 있습니다.' : undefined}
+                          onClick={() => void onBatchLikeAnalysis(deepLinkCandidateIds, 'DEEP_LINK')}
+                          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45"
+                        >
+                          현재 페이지 링크·썸네일 정밀 분석 (최대 {deepLinkCandidateIds.length}건)
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* 필터 & 탐색 패널 */}
           <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">

@@ -2,6 +2,10 @@ package com.reclean.controller;
 
 import com.reclean.dto.AnalyzeRequest;
 import com.reclean.dto.AnalyzeResponse;
+import com.reclean.dto.LikeAnalyzeRequest;
+import com.reclean.dto.LikeAnalyzeResponse;
+import com.reclean.dto.LikeBatchAnalyzeRequest;
+import com.reclean.dto.LikeBatchAnalyzeResponse;
 import com.reclean.service.AnalyzeService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -22,5 +26,15 @@ public class AnalyzeController {
     @PostMapping("/analyze")
     public AnalyzeResponse analyze(@Valid @RequestBody AnalyzeRequest request) {
         return analyzeService.analyze(request);
+    }
+
+    @PostMapping("/analyze/like")
+    public LikeAnalyzeResponse analyzeLike(@Valid @RequestBody LikeAnalyzeRequest request) {
+        return analyzeService.analyzeLike(request);
+    }
+
+    @PostMapping("/analyze/like/batch")
+    public LikeBatchAnalyzeResponse analyzeLikeBatch(@Valid @RequestBody LikeBatchAnalyzeRequest request) {
+        return analyzeService.analyzeLikeBatch(request);
     }
 }

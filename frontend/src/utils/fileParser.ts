@@ -55,6 +55,9 @@ function createBaseItem(params: {
   linkTargetType: 'COMMENT' | 'POST_OR_VIDEO' | 'NONE';
   targetAuthor?: string;
   sourceFileName: string;
+  likeCaption?: string;
+  likeTitle?: string;
+  likeHashtags?: string[];
 }): ActivityItem {
   const cleanContent = decodeMetaMojibake(params.content).trim();
   const localRule = runLocalRuleCheck(cleanContent);
@@ -77,7 +80,7 @@ function createBaseItem(params: {
     categories: [],
     reason: isComment
       ? null
-      : '좋아요 활동은 기본 위험도 분석 대상이 아닙니다. 필요 시 원본을 열어 직접 정리할 수 있습니다.',
+      : '좋아요 활동은 기본 위험도 분석 대상이 아닙니다. 필요 시 원본을 열거나 AI 선택 분석으로 캡션·썸네일 뉘앙스를 확인할 수 있습니다.',
     evidence: [],
     analysisScope: isComment ? '분석 대기 중' : '분석 대상 아님 (좋아요 기본 목록)',
     policyVersion: CURRENT_POLICY_VERSION,
@@ -89,6 +92,9 @@ function createBaseItem(params: {
     sourceUnavailableNote: false,
     lastOpenedOriginalAt: null,
     selectedForCleanup: false,
+    likeCaption: params.likeCaption ? decodeMetaMojibake(params.likeCaption).trim() : undefined,
+    likeTitle: params.likeTitle ? decodeMetaMojibake(params.likeTitle).trim() : undefined,
+    likeHashtags: params.likeHashtags?.map((t) => decodeMetaMojibake(t).trim()).filter(Boolean),
   };
 }
 
@@ -240,7 +246,91 @@ function parseJsonContent(rawText: string, fileName: string, idPrefix: string): 
     return items;
   }
 
-  // 2) Instagram 좋아요: 키로 감싼 배열 + 최상위 liked_posts.json 배열 지원.
+  // 2) Instagram 좋아요 (신형 Meta label_values 배열 포맷: liked_posts.json)
+  if (
+    Array.isArray(data) &&
+    data.some((entry) => isJsonObject(entry) && Array.isArray(entry.label_values))
+  ) {
+    data.forEach((entry, idx) => {
+      if (!isJsonObject(entry) || !Array.isArray(entry.label_values)) return;
+      let href: string | null = null;
+      let caption = '';
+      let title = '';
+      let ownerUsername = '';
+      let ownerDisplayName = '';
+      const hashtags = new Set<string>();
+
+      for (const rawLv of entry.label_values) {
+        if (!isJsonObject(rawLv)) continue;
+        const label = typeof rawLv.label === 'string' ? decodeMetaMojibake(rawLv.label).trim().toLowerCase() : '';
+        const lvTitle = typeof rawLv.title === 'string' ? decodeMetaMojibake(rawLv.title).trim().toLowerCase() : '';
+        const val = typeof rawLv.value === 'string' ? decodeMetaMojibake(rawLv.value).trim() : '';
+
+        if (label === 'url' && !href) {
+          const candidateHref = typeof rawLv.href === 'string' ? rawLv.href.trim() : val;
+          href = instagramMediaUrl(candidateHref) || (candidateHref.startsWith('http') ? candidateHref : null);
+        } else if ((label === '캡션' || label === 'caption') && val && !caption) {
+          caption = val;
+        } else if ((label === '제목' || label === 'title') && val && !title) {
+          title = val;
+        } else if (Array.isArray(rawLv.dict)) {
+          if (lvTitle === '해시태그' || lvTitle === 'hashtags' || lvTitle === 'hashtag') {
+            for (const sub of rawLv.dict) {
+              if (!isJsonObject(sub) || !Array.isArray(sub.dict)) continue;
+              for (const leaf of sub.dict) {
+                if (!isJsonObject(leaf)) continue;
+                const leafVal = typeof leaf.value === 'string' ? decodeMetaMojibake(leaf.value).trim() : '';
+                if (leafVal) hashtags.add(leafVal.replace(/^#/, ''));
+              }
+            }
+          } else if (lvTitle === '소유자' || lvTitle === 'owner' || lvTitle === 'author') {
+            for (const sub of rawLv.dict) {
+              if (!isJsonObject(sub) || !Array.isArray(sub.dict)) continue;
+              for (const leaf of sub.dict) {
+                if (!isJsonObject(leaf)) continue;
+                const leafLabel = typeof leaf.label === 'string' ? decodeMetaMojibake(leaf.label).trim().toLowerCase() : '';
+                const leafVal = typeof leaf.value === 'string' ? decodeMetaMojibake(leaf.value).trim() : '';
+                if (!leafVal) continue;
+                if ((leafLabel === '사용자 이름' || leafLabel === 'username') && !ownerUsername) {
+                  ownerUsername = leafVal;
+                } else if ((leafLabel === '이름' || leafLabel === 'name') && !ownerDisplayName) {
+                  ownerDisplayName = leafVal;
+                }
+              }
+            }
+          }
+        }
+      }
+
+      const targetAuthor = ownerUsername
+        ? `@${ownerUsername.replace(/^@/, '')}`
+        : ownerDisplayName || undefined;
+      const hashtagList = Array.from(hashtags);
+      const displayContent = caption
+        || title
+        || (targetAuthor ? `${targetAuthor}의 게시물에 좋아요` : '좋아요 표시한 게시물');
+
+      items.push(
+        createBaseItem({
+          id: `${idPrefix}-ig-lv-like-${idx + 1}`,
+          platform: 'INSTAGRAM',
+          type: 'LIKE',
+          content: displayContent,
+          createdAt: normalizeTimestamp(entry.timestamp),
+          originalUrl: href,
+          linkTargetType: href ? 'POST_OR_VIDEO' : 'NONE',
+          targetAuthor,
+          sourceFileName: fileName,
+          likeCaption: caption || undefined,
+          likeTitle: title || undefined,
+          likeHashtags: hashtagList.length > 0 ? hashtagList : undefined,
+        })
+      );
+    });
+    return items;
+  }
+
+  // 3) Instagram 좋아요: 키로 감싼 배열 + 최상위 liked_posts.json 배열 지원.
   // 댓글 배열은 위에서 먼저 처리되므로 좋아요로 잘못 분류하지 않는다.
   const baseName = lowerName.split(/[\/>]/).pop()?.trim() || '';
   const namedLikesFile = /^(?:liked_posts|liked_comments|likes_media_likes|likes_comment_likes)(?:_\d+)?(?:\(\d+\))*\.json$/.test(baseName);

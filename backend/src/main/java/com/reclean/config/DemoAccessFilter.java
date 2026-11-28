@@ -26,9 +26,12 @@ public class DemoAccessFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
+        String uri = request.getRequestURI();
         return expected.length == 0
                 || !"POST".equalsIgnoreCase(request.getMethod())
-                || !"/api/analyze".equals(request.getRequestURI());
+                || (!"/api/analyze".equals(uri)
+                        && !"/api/analyze/like".equals(uri)
+                        && !"/api/analyze/like/batch".equals(uri));
     }
 
     @Override

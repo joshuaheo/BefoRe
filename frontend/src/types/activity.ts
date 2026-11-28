@@ -115,6 +115,17 @@ export interface ActivityItem {
     scopeLabel?: string;
     note?: string;
   };
+  /** 좋아요 내보내기 파일에 포함된 캡션·제목·해시태그(브라우저 파싱 결과) */
+  likeCaption?: string;
+  likeTitle?: string;
+  likeHashtags?: string[];
+  /** 백엔드 선택적 좋아요 분석으로 확보된 공개 메타데이터 요약 */
+  likeAnalysisMeta?: {
+    fetchedTitle?: string | null;
+    fetchedDescription?: string | null;
+    thumbnailAnalyzed?: boolean;
+    linkAccessible?: boolean;
+  };
 }
 
 /**
@@ -147,6 +158,33 @@ export interface AnalyzeApiItemResponse {
 export interface AnalyzeApiResponse {
   policyVersion: string;
   results: AnalyzeApiItemResponse[];
+}
+
+export interface LikeAnalyzeApiRequest {
+  policyVersion: string;
+  id: string;
+  platform: Platform;
+  originalUrl: string | null;
+  caption?: string;
+  title?: string;
+  hashtags?: string[];
+  targetAuthor?: string;
+}
+
+export interface LikeAnalyzeApiResponse {
+  id: string;
+  analysisStatus: 'SUCCEEDED' | 'UNDETERMINED' | 'UNAVAILABLE' | 'FAILED';
+  reviewPriority: ReviewPriority;
+  categories: string[];
+  reason: string | null;
+  evidence: string[];
+  analysisScope: string;
+  policyVersion: string;
+  statusDetail?: string | null;
+  fetchedTitle?: string | null;
+  fetchedDescription?: string | null;
+  thumbnailAnalyzed: boolean;
+  linkAccessible: boolean;
 }
 
 export type AnalysisMode = 'PROTOTYPE_AI' | 'LOCAL_ONLY' | 'BACKEND_API';

@@ -5,9 +5,10 @@ import { buildMinimalAnalyzePayload } from '../services/analyzerService';
 interface ScopeConfirmStepProps {
   items:ActivityItem[]; metrics:SessionMetrics; parseWarnings:string[]; onBackToUpload:()=>void;
   onStartAnalysis:(options:{selectedCommentIds:string[];mode:AnalysisMode;simulateOneBatchFailure:boolean;demoToken?:string})=>void;
+  onStartLikeAnalysis?:(likeIds:string[])=>void;
   onSkipToDashboard:()=>void;
 }
-export function ScopeConfirmStep({items,metrics,parseWarnings,onBackToUpload,onStartAnalysis,onSkipToDashboard}:ScopeConfirmStepProps) {
+export function ScopeConfirmStep({items,metrics,parseWarnings,onBackToUpload,onStartAnalysis,onStartLikeAnalysis,onSkipToDashboard}:ScopeConfirmStepProps) {
   const [platforms,setPlatforms]=useState<Record<Platform,boolean>>({YOUTUBE:true,INSTAGRAM:true});
   const [mode,setMode]=useState<AnalysisMode>(metrics.isDemoData?'PROTOTYPE_AI':'LOCAL_ONLY');
   const [simulateFailure,setSimulateFailure]=useState(false);
@@ -31,8 +32,29 @@ export function ScopeConfirmStep({items,metrics,parseWarnings,onBackToUpload,onS
         <label className={`choice-card ${mode==='BACKEND_API'?'is-selected':''}`}><input type="radio" name="mode" checked={mode==='BACKEND_API'} onChange={()=>{setMode('BACKEND_API');setConsent(false);}}/><span><strong>실제 AI 분석 <span className="badge">Gemini</span></strong><small>마스킹된 댓글을 백엔드와 Gemini로 보내 문맥을 분석합니다. 백엔드 실행과 서버의 API 키 설정이 필요합니다.</small></span></label>
       </div>{mode==='BACKEND_API'?<div className="notice notice-warning"><strong>외부 AI 전송 안내</strong><p>선택한 댓글 {targets.length}건의 ID와 마스킹된 텍스트가 백엔드와 Gemini에 전송됩니다. 원본 파일은 전송하지 않습니다. 마스킹은 완전한 익명화를 보장하지 않으며, 외부 제공사의 처리·보관 정책을 확인한 후 이용해 주세요.</p><label className="checkbox-row"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>전송 범위와 세션 유지 조건을 확인했으며 실제 AI 분석에 동의합니다.</label><details className="technical-details"><summary>팀용 서버 접근 코드 입력 (선택)</summary><label className="field-label" htmlFor="demo-token">Gemini API 키가 아닌 팀 공유 접근 코드</label><input id="demo-token" className="text-input" type="password" autoComplete="off" value={demoToken} onChange={e=>setDemoToken(e.target.value)}/><p>접근 코드가 설정된 서버에서만 필요합니다. 현재 세션 메모리에서만 사용하며 세션 초기화 시 지웁니다.</p></details></div>:<div className="notice notice-success"><ShieldCheck size={20}/><p>시연 분석과 로컬 규칙 검사는 브라우저에서 처리하며, 외부로 댓글을 전송하지 않습니다.</p></div>}
       {mode==='PROTOTYPE_AI'&&<details className="technical-details"><summary>시연 옵션</summary><label className="checkbox-row"><input type="checkbox" checked={simulateFailure} onChange={e=>setSimulateFailure(e.target.checked)}/>묶음 1개 실패 후 재시도 체험</label></details>}
-      {!targets.length&&<p className="notice notice-warning" role="status">선택된 댓글이 없습니다. 플랫폼을 선택하거나 목록만 확인하세요.</p>}
-      <button className="button button-primary button-full" disabled={!targets.length||(mode==='BACKEND_API'&&!consent)} onClick={()=>onStartAnalysis({selectedCommentIds:targets.map(i=>i.id),mode,demoToken:mode==='BACKEND_API'?demoToken:undefined,simulateOneBatchFailure:mode==='PROTOTYPE_AI'&&simulateFailure})}>{mode==='LOCAL_ONLY'?'로컬 검사':mode==='BACKEND_API'?'실제 AI 분석':'시연 분석'} 시작 · {targets.length}건</button>
-      <button className="button button-quiet button-full" onClick={onSkipToDashboard}>분석 없이 목록만 보기</button></section><p className="muted file-caption">{metrics.isDemoData?'합성 샘플 데이터를 사용하고 있어요.':metrics.loadedFileNames.join(', ')}<br/>좋아요는 댓글 검토 통계에 포함하지 않습니다.</p></aside></div>
+      {comments.length === 0 && items.length > 0 ? (
+        <>
+          <p className="notice notice-success" role="status">
+            불러온 댓글은 0건이고, <strong>좋아요 {items.length}건</strong>이 준비되었습니다. 파일에 포함된 캡션·해시태그는 5건씩 고속 묶음 분석하고, 캡션이 없는 항목은 공개 링크·썸네일을 자동 조회합니다.
+          </p>
+          {onStartLikeAnalysis && (
+            <button
+              className="button button-primary button-full"
+              onClick={() => onStartLikeAnalysis(items.filter(i => i.type === 'LIKE').map(i => i.id))}
+            >
+              좋아요 전체 고속 AI 분석 시작 · {items.length}건
+            </button>
+          )}
+          <button className="button button-quiet button-full" onClick={onSkipToDashboard}>
+            분석 없이 좋아요 목록만 보기
+          </button>
+        </>
+      ) : (
+        <>
+          {!targets.length&&<p className="notice notice-warning" role="status">선택된 댓글이 없습니다. 플랫폼을 선택하거나 목록만 확인하세요.</p>}
+          <button className="button button-primary button-full" disabled={!targets.length||(mode==='BACKEND_API'&&!consent)} onClick={()=>onStartAnalysis({selectedCommentIds:targets.map(i=>i.id),mode,demoToken:mode==='BACKEND_API'?demoToken:undefined,simulateOneBatchFailure:mode==='PROTOTYPE_AI'&&simulateFailure})}>{mode==='LOCAL_ONLY'?'로컬 검사':mode==='BACKEND_API'?'실제 AI 분석':'시연 분석'} 시작 · {targets.length}건</button>
+          <button className="button button-quiet button-full" onClick={onSkipToDashboard}>분석 없이 목록만 보기</button>
+        </>
+      )}</section><p className="muted file-caption">{metrics.isDemoData?'합성 샘플 데이터를 사용하고 있어요.':metrics.loadedFileNames.join(', ')}<br/>좋아요는 댓글 검토 통계에 포함하지 않습니다.</p></aside></div>
   </div>;
 }

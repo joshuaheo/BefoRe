@@ -25,6 +25,10 @@ import {
 } from 'lucide-react';
 import type { ActionStatus, ActivityItem, PersonalTasteTag } from '../types/activity';
 import { formatLocalDateTime, isLateNightLocal } from '../utils/formatters';
+import {
+  INSTAGRAM_COMMENTS_ACTIVITY_URL,
+  InstagramCommentGuide,
+} from './InstagramCommentGuide';
 
 interface ActivityCardProps {
   item: ActivityItem;
@@ -68,9 +72,10 @@ function renderHighlightedContent(content: string, evidence: string[]) {
 
 function PriorityAndAnalysisBadge({ item }: { item: ActivityItem }) {
   if (item.type === 'LIKE' && item.analysisStatus === 'NOT_REQUESTED') {
+    const canAnalyze = Boolean(item.likeCaption || item.likeTitle || (item.likeHashtags && item.likeHashtags.length > 0) || item.originalUrl);
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-sm font-semibold text-slate-600 ring-1 ring-inset ring-slate-200">
-        분석 대상 아님
+        {canAnalyze ? '미분석 (선택 분석 가능)' : '분석 대상 아님'}
       </span>
     );
   }
@@ -216,6 +221,8 @@ export function ActivityCard({
     item.linkTargetType === 'COMMENT' ? '원본 댓글 열기' : '게시물·영상 열기';
 
   const isDone = item.actionStatus === 'USER_MARKED_DONE';
+  const isInstagramCommentWithoutUrl =
+    item.platform === 'INSTAGRAM' && item.type === 'COMMENT' && !item.originalUrl;
 
   return (
     <article
@@ -323,6 +330,20 @@ export function ActivityCard({
           {renderHighlightedContent(item.content, item.evidence)}
         </p>
 
+        {/* 좋아요 내보내기 파일에 포함된 해시태그 표시 */}
+        {item.type === 'LIKE' && item.likeHashtags && item.likeHashtags.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5 text-xs text-slate-500">
+            {item.likeHashtags.slice(0, 12).map((tag) => (
+              <span
+                key={tag}
+                className="rounded-md bg-white px-2 py-0.5 font-medium text-slate-600 ring-1 ring-slate-200/80"
+              >
+                #{tag}
+              </span>
+            ))}
+          </div>
+        )}
+
         {/* 로컬 개인정보 노출 후보 표시 (외부 전송 시 가려진 내역) */}
         {item.localRule.piiCandidates.length > 0 && (
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-200/70 pt-2 text-xs">
@@ -355,6 +376,32 @@ export function ActivityCard({
           </span>
           <span className="text-xs text-slate-400">({item.policyVersion})</span>
         </div>
+
+        {item.type === 'LIKE' && item.likeAnalysisMeta && (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 space-y-1">
+            <div className="flex flex-wrap items-center gap-2 font-semibold text-slate-800">
+              <span>
+                원본 링크 공개 메타데이터:{' '}
+                {item.likeAnalysisMeta.linkAccessible ? '확보됨' : '접근 제한·미확보'}
+              </span>
+              {item.likeAnalysisMeta.thumbnailAnalyzed && (
+                <span className="rounded bg-teal-100 px-1.5 py-0.5 text-[11px] font-bold text-teal-800">
+                  공개 썸네일 이미지 분석 포함
+                </span>
+              )}
+            </div>
+            {item.likeAnalysisMeta.fetchedTitle && (
+              <p className="text-slate-600">
+                <strong>확보된 제목:</strong> {item.likeAnalysisMeta.fetchedTitle}
+              </p>
+            )}
+            {item.likeAnalysisMeta.fetchedDescription && (
+              <p className="text-slate-600">
+                <strong>확보된 설명:</strong> {item.likeAnalysisMeta.fetchedDescription}
+              </p>
+            )}
+          </div>
+        )}
 
         {item.reason && (
           <p className="leading-relaxed text-slate-700">
@@ -400,13 +447,20 @@ export function ActivityCard({
         )}
       </details>
 
+      {/* Instagram 댓글 직접 링크 미제공 안내 및 삭제 가이드라인 */}
+      {isInstagramCommentWithoutUrl && (
+        <InstagramCommentGuide createdAt={item.createdAt} targetAuthor={item.targetAuthor} />
+      )}
+
       {/* 원본 확인 / 접근 불가 안내 */}
       {(item.lastOpenedOriginalAt || item.sourceUnavailableNote) && (
         <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
           {item.lastOpenedOriginalAt && !isDone && (
             <span className="inline-flex items-center gap-1 rounded-md bg-teal-50 px-2 py-1 font-medium text-teal-800">
               <ExternalLink className="h-3 w-3" />
-              원본 페이지를 열었습니다. 플랫폼에서 직접 삭제·취소했다면 아래 ‘정리 완료로 표시’를 눌러주세요.
+              {isInstagramCommentWithoutUrl
+                ? 'Instagram 내 활동(댓글) 페이지를 열었습니다. 직접 삭제했다면 아래 ‘정리 완료로 표시’를 눌러주세요.'
+                : '원본 페이지를 열었습니다. 플랫폼에서 직접 삭제·취소했다면 아래 ‘정리 완료로 표시’를 눌러주세요.'}
             </span>
           )}
           {item.sourceUnavailableNote && (
@@ -438,6 +492,40 @@ export function ActivityCard({
               <span>{openButtonLabel}</span>
               <ExternalLink className="h-3.5 w-3.5" />
             </a>
+          ) : isInstagramCommentWithoutUrl ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <a
+                href={INSTAGRAM_COMMENTS_ACTIVITY_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => onMarkOriginalOpened(item.id)}
+                title="Instagram 내 활동 → 상호작용 → 댓글 페이지를 새 탭에서 엽니다."
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-semibold text-white transition hover:bg-slate-800"
+              >
+                <span>Instagram 내 활동(댓글) 열기</span>
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+              <button
+                type="button"
+                onClick={handleCopyContent}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                {copied ? <Check className="h-3.5 w-3.5 text-teal-600" /> : <Copy className="h-3.5 w-3.5" />}
+                {copied ? '댓글 복사됨' : '댓글 복사'}
+              </button>
+              {item.targetAuthor && (
+                <a
+                  href={`https://www.instagram.com/${item.targetAuthor.replace(/^@/, '')}/`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => onMarkOriginalOpened(item.id)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  작성자 프로필 열기
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
           ) : (
             <div className="flex flex-wrap items-center gap-1.5">
               <button
@@ -450,9 +538,11 @@ export function ActivityCard({
               </button>
               <a
                 href={
-                  item.platform === 'YOUTUBE' ? 'https://www.youtube.com/feed/history/comment_history' : item.targetAuthor
-                    ? `https://www.instagram.com/${item.targetAuthor.replace(/^@/, '')}/`
-                    : 'https://www.instagram.com/your_activity/interactions/comments'
+                  item.platform === 'YOUTUBE'
+                    ? 'https://www.youtube.com/feed/history/comment_history'
+                    : item.targetAuthor
+                      ? `https://www.instagram.com/${item.targetAuthor.replace(/^@/, '')}/`
+                      : INSTAGRAM_COMMENTS_ACTIVITY_URL
                 }
                 target="_blank"
                 rel="noopener noreferrer"
@@ -467,8 +557,12 @@ export function ActivityCard({
 
           {/* 좋아요 선택적 콘텐츠 분석 버튼 (기획서 5-2) */}
           {item.type === 'LIKE' &&
-            item.analysisStatus === 'NOT_REQUESTED' &&
-            onRequestOptionalLikeAnalysis && (
+            onRequestOptionalLikeAnalysis &&
+            (item.analysisStatus === 'NOT_REQUESTED' ||
+              item.analysisStatus === 'FAILED' ||
+              ((item.analysisStatus === 'SUCCEEDED' || item.analysisStatus === 'UNDETERMINED') &&
+                !item.likeAnalysisMeta?.thumbnailAnalyzed &&
+                Boolean(item.originalUrl))) && (
               <button
                 type="button"
                 disabled={analyzingLike}
@@ -480,7 +574,11 @@ export function ActivityCard({
                 ) : (
                   <SearchCheck className="h-3.5 w-3.5" />
                 )}
-                선택적 메타데이터 확인
+                {item.analysisStatus === 'FAILED'
+                  ? 'AI 분석 다시 시도'
+                  : item.analysisStatus === 'NOT_REQUESTED'
+                    ? '링크·썸네일 AI 분석'
+                    : '링크·썸네일 정밀 분석'}
               </button>
             )}
 

@@ -3,7 +3,9 @@ import {
   ArrowLeft,
   ArrowRight,
   Bookmark,
+  Check,
   CheckCircle2,
+  Copy,
   ExternalLink,
   ListChecks,
   RotateCcw,
@@ -11,6 +13,10 @@ import {
 } from 'lucide-react';
 import type { ActionStatus, ActivityItem } from '../types/activity';
 import { formatLocalDateTime } from '../utils/formatters';
+import {
+  INSTAGRAM_COMMENTS_ACTIVITY_URL,
+  InstagramCommentGuide,
+} from './InstagramCommentGuide';
 
 interface FocusCleanupModeProps {
   queueItems: ActivityItem[];
@@ -36,6 +42,17 @@ export function FocusCleanupMode({
     const firstPending = queueItems.find((i) => i.actionStatus === 'UNREVIEWED');
     return firstPending?.id ?? queueItems[0]?.id ?? null;
   });
+  const [copied, setCopied] = useState(false);
+
+  const handleCopyContent = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // 클립보드 권한 제한 시 무시
+    }
+  };
 
   useEffect(() => {
     if (queueItems.length === 0) {
@@ -245,6 +262,14 @@ export function FocusCleanupMode({
                 <p className="mt-1 text-[11px] text-slate-500">
                   새 탭에서 원본 댓글을 확인하고 직접 처리해 주세요. 원본을 여는 것만으로 완료 처리되지는 않습니다.
                 </p>
+                {currentItem.platform === 'INSTAGRAM' &&
+                  currentItem.type === 'COMMENT' &&
+                  !currentItem.originalUrl && (
+                    <InstagramCommentGuide
+                      createdAt={currentItem.createdAt}
+                      targetAuthor={currentItem.targetAuthor}
+                    />
+                  )}
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   {currentItem.originalUrl ? (
                     <a
@@ -259,17 +284,54 @@ export function FocusCleanupMode({
                         : '게시물·영상 열기'}
                       <ExternalLink className="h-3.5 w-3.5" />
                     </a>
-                  ) : (
+                  ) : currentItem.platform === 'YOUTUBE' ? (
                     <a
-                      href={currentItem.platform === 'YOUTUBE' ? 'https://www.youtube.com/feed/history/comment_history' : 'https://www.instagram.com/your_activity/interactions/comments'}
+                      href="https://www.youtube.com/feed/history/comment_history"
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={() => onMarkOriginalOpened(currentItem.id)}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800"
                     >
-                      원본 댓글 열기
+                      YouTube 댓글 기록 열기
                       <ExternalLink className="h-3.5 w-3.5" />
                     </a>
+                  ) : (
+                    <>
+                      <a
+                        href={INSTAGRAM_COMMENTS_ACTIVITY_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => onMarkOriginalOpened(currentItem.id)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800"
+                      >
+                        Instagram 내 활동(댓글) 열기
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyContent(currentItem.content)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        {copied ? (
+                          <Check className="h-3.5 w-3.5 text-teal-600" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        {copied ? '댓글 복사됨' : '댓글 복사'}
+                      </button>
+                      {currentItem.targetAuthor && (
+                        <a
+                          href={`https://www.instagram.com/${currentItem.targetAuthor.replace(/^@/, '')}/`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => onMarkOriginalOpened(currentItem.id)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          작성자 프로필 열기
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      )}
+                    </>
                   )}
 
                 </div>
