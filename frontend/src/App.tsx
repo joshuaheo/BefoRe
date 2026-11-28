@@ -12,8 +12,7 @@ import { parseExportFiles } from './utils/fileParser';
 import { buildDemoDataset } from './data/demoDataset';
 import {
   analyzeBatch,
-  analyzeLikeBatchFast,
-  analyzeOptionalLikeItem,
+  runLikeAnalysis,
   mergeAnalysisResult,
 } from './services/analyzerService';
 import { Header } from './components/Header';
@@ -71,7 +70,6 @@ export function App() {
     mode: 'FAST_BATCH' | 'DEEP_LINK';
   }>({ running: false, completed: 0, total: 0, mode: 'FAST_BATCH' });
   const sessionVersionRef = useRef(0);
-  const backendTokenRef = useRef('');
   const itemsRef = useRef<ActivityItem[]>(items);
   itemsRef.current = items;
 
@@ -186,7 +184,6 @@ export function App() {
               items: batchItems,
               mode,
               signal: controller.signal,
-              demoToken: backendTokenRef.current,
               simulateFailure:
                 failBatchIndex !== null && currentBatch.batchIndex === failBatchIndex,
             });
@@ -291,15 +288,12 @@ export function App() {
     selectedCommentIds,
     mode,
     simulateOneBatchFailure,
-    demoToken,
   }: {
     selectedCommentIds: string[];
     mode: AnalysisMode;
     simulateOneBatchFailure: boolean;
-    demoToken?: string;
   }) => {
     setAnalysisMode(mode);
-    backendTokenRef.current = mode === 'BACKEND_API' ? demoToken ?? '' : '';
     const selectedSet = new Set(selectedCommentIds);
 
     // 선택되지 않은 댓글은 NOT_REQUESTED로 명시하고, 선택된 댓글은 PENDING으로 준비
@@ -388,205 +382,56 @@ export function App() {
     setItems(prev => prev.map(item => item.id === id ? recordSourceCleanup(item, action) : item));
   };
 
-  const handleRequestOptionalLikeAnalysis = async (id: string) => {
-    const target = itemsRef.current.find((i) => i.id === id);
-    if (!target) return;
-    const sessionVersion = sessionVersionRef.current;
-    setItems((prev) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, analysisStatus: 'ANALYZING', statusDetail: null } : item
-      )
-    );
-    const useBackend =
-      target.dataOrigin === 'UPLOADED' ||
-      analysisMode === 'BACKEND_API' ||
-      !target.likeMetadataPreview;
-    const updated = await analyzeOptionalLikeItem(target, {
-      useBackend,
-      demoToken: backendTokenRef.current,
-    });
-    if (sessionVersion !== sessionVersionRef.current) return;
-    const {
-      analysisStatus,
-      reviewPriority,
-      categories,
-      reason,
-      evidence,
-      analysisScope,
-      statusDetail,
-      likeAnalysisMeta,
-      selectedForCleanup,
-    } = updated;
-    setItems((prev) =>
-      prev.map((item) =>
-        item.id === id
-          ? {
-              ...item,
-              analysisStatus,
-              reviewPriority,
-              categories,
-              reason,
-              evidence,
-              analysisScope,
-              statusDetail,
-              likeAnalysisMeta,
-              selectedForCleanup,
-            }
-          : item
-      )
-    );
-  };
-
   const handleBatchLikeAnalysis = async (
-    ids: string[],
-    batchMode: 'FAST_BATCH' | 'DEEP_LINK' = 'FAST_BATCH'
+    ids: string[], batchMode: 'FAST_BATCH' | 'DEEP_LINK' = 'FAST_BATCH', mode = analysisMode
   ) => {
-    if (ids.length === 0) return;
-    likeAbortControllerRef.current?.abort();
+    if (likeAbortControllerRef.current) return;
+    const wanted = new Set(ids);
+    const selected = itemsRef.current.filter(item => item.type === 'LIKE' && wanted.has(item.id));
+    if (!selected.length) return;
     const controller = new AbortController();
     likeAbortControllerRef.current = controller;
-    const sessionVersion = sessionVersionRef.current;
-    setLikeBatchProgress({ running: true, completed: 0, total: ids.length, mode: batchMode });
-
+    const session = sessionVersionRef.current;
+    const total = selected.length;
     let completed = 0;
-
-    if (batchMode === 'FAST_BATCH') {
-      // 5건씩 묶어 고속 텍스트 분석 (캡션 없는 항목은 백엔드가 링크·썸네일 자동 조회)
-      const chunks = chunkIds(ids, 5);
-      for (const chunk of chunks) {
-        if (controller.signal.aborted || sessionVersion !== sessionVersionRef.current) break;
-        const idSet = new Set(chunk);
-        const batchItems = itemsRef.current.filter((i) => idSet.has(i.id));
-        if (batchItems.length === 0) continue;
-
-        setItems((prev) =>
-          prev.map((item) =>
-            idSet.has(item.id)
-              ? { ...item, analysisStatus: 'ANALYZING', statusDetail: null }
-              : item
-          )
-        );
-
-        const useBackend =
-          batchItems.some((t) => t.dataOrigin === 'UPLOADED' || !t.likeMetadataPreview) ||
-          analysisMode === 'BACKEND_API';
-
-        try {
-          const updatedList = await analyzeLikeBatchFast(batchItems, {
-            useBackend,
-            demoToken: backendTokenRef.current,
-            signal: controller.signal,
-          });
-          if (sessionVersion !== sessionVersionRef.current) break;
-          const updatedMap = new Map(updatedList.map((u) => [u.id, u]));
-          setItems((prev) =>
-            prev.map((item) => {
-              const u = updatedMap.get(item.id);
-              if (!u) return item;
-              return {
-                ...item,
-                analysisStatus: u.analysisStatus,
-                reviewPriority: u.reviewPriority,
-                categories: u.categories,
-                reason: u.reason,
-                evidence: u.evidence,
-                analysisScope: u.analysisScope,
-                statusDetail: u.statusDetail,
-                likeAnalysisMeta: u.likeAnalysisMeta,
-                selectedForCleanup: u.selectedForCleanup,
-              };
-            })
-          );
-        } catch (err) {
-          if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
-            setItems((prev) =>
-              prev.map((item) =>
-                idSet.has(item.id) && item.analysisStatus === 'ANALYZING'
-                  ? { ...item, analysisStatus: 'NOT_REQUESTED' }
-                  : item
-              )
-            );
-            break;
-          }
-        }
-        completed += batchItems.length;
-        setLikeBatchProgress({ running: true, completed, total: ids.length, mode: batchMode });
+    setLikeBatchProgress({ running: true, completed, total, mode: batchMode });
+    const previous = new Map(selected.map(item => [item.id, item.analysisStatus]));
+    setItems(prev => prev.map(item => wanted.has(item.id) ? { ...item, analysisStatus: 'ANALYZING' } : item));
+    try {
+      await runLikeAnalysis(selected, mode, batchMode === 'DEEP_LINK', {
+        apiBase: (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, ''),
+        signal: controller.signal,
+      }, rows => {
+        if (controller.signal.aborted || session !== sessionVersionRef.current) return;
+        const byId = new Map(rows.map(row => [row.id, row]));
+        setItems(prev => prev.map(item => {
+          const row = byId.get(item.id);
+          if (!row) return item;
+          return { ...item, analysisStatus: row.analysisStatus, reviewPriority: row.reviewPriority,
+            categories: row.categories, reason: row.reason, evidence: row.evidence, analysisScope: row.analysisScope,
+            likeAnalysisMeta: row.likeAnalysisMeta, statusDetail: row.statusDetail, policyVersion: row.policyVersion,
+            selectedForCleanup: item.selectedForCleanup || row.reviewPriority === 'HIGH' || row.reviewPriority === 'MEDIUM' };
+        }));
+        completed += rows.length;
+        setLikeBatchProgress({ running: true, completed, total, mode: batchMode });
+      });
+      controller.signal.throwIfAborted();
+    } catch (error) {
+      if (session === sessionVersionRef.current) setItems(prev => prev.map(item => {
+        const original = previous.get(item.id);
+        if (!original || item.analysisStatus !== 'ANALYZING') return item;
+        return controller.signal.aborted ? { ...item, analysisStatus: original }
+          : { ...item, analysisStatus: 'FAILED', statusDetail: error instanceof Error ? error.message : '분석에 실패했습니다.' };
+      }));
+    } finally {
+      if (likeAbortControllerRef.current === controller) {
+        likeAbortControllerRef.current = null;
+        setLikeBatchProgress(prev => ({ ...prev, running: false }));
       }
-    } else {
-      for (const id of ids) {
-        if (controller.signal.aborted || sessionVersion !== sessionVersionRef.current) break;
-        const target = itemsRef.current.find((i) => i.id === id);
-        if (!target) continue;
-
-        setItems((prev) =>
-          prev.map((item) =>
-            item.id === id ? { ...item, analysisStatus: 'ANALYZING', statusDetail: null } : item
-          )
-        );
-
-        const useBackend =
-          target.dataOrigin === 'UPLOADED' ||
-          analysisMode === 'BACKEND_API' ||
-          !target.likeMetadataPreview;
-
-        try {
-          const updated = await analyzeOptionalLikeItem(target, {
-            useBackend,
-            demoToken: backendTokenRef.current,
-            signal: controller.signal,
-          });
-          if (sessionVersion !== sessionVersionRef.current) break;
-          const {
-            analysisStatus,
-            reviewPriority,
-            categories,
-            reason,
-            evidence,
-            analysisScope,
-            statusDetail,
-            likeAnalysisMeta,
-            selectedForCleanup,
-          } = updated;
-          setItems((prev) =>
-            prev.map((item) =>
-              item.id === id
-                ? {
-                    ...item,
-                    analysisStatus,
-                    reviewPriority,
-                    categories,
-                    reason,
-                    evidence,
-                    analysisScope,
-                    statusDetail,
-                    likeAnalysisMeta,
-                    selectedForCleanup,
-                  }
-                : item
-            )
-          );
-        } catch (err) {
-          if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
-            setItems((prev) =>
-              prev.map((item) =>
-                item.id === id && item.analysisStatus === 'ANALYZING'
-                  ? { ...item, analysisStatus: 'NOT_REQUESTED' }
-                  : item
-              )
-            );
-            break;
-          }
-        }
-        completed++;
-        setLikeBatchProgress({ running: true, completed, total: ids.length, mode: batchMode });
-      }
-    }
-
-    if (likeAbortControllerRef.current === controller) {
-      likeAbortControllerRef.current = null;
-      setLikeBatchProgress((prev) => ({ ...prev, running: false }));
     }
   };
+
+  const handleRequestOptionalLikeAnalysis = (id: string) => handleBatchLikeAnalysis([id], 'DEEP_LINK');
 
   const handleCancelLikeBatch = () => {
     likeAbortControllerRef.current?.abort();
@@ -600,7 +445,6 @@ export function App() {
     setLikeBatchProgress({ running: false, completed: 0, total: 0, mode: 'FAST_BATCH' });
     sessionVersionRef.current++;
     setItems([]);
-    backendTokenRef.current = '';
     setBatches([]);
     setMetrics(INITIAL_METRICS);
     setParseWarnings([]);
@@ -645,12 +489,13 @@ export function App() {
             metrics={metrics}
             onBackToUpload={() => setStep('UPLOAD')}
             onStartAnalysis={handleStartAnalysis}
-            onStartLikeAnalysis={(likeIds) => {
-              setAnalysisMode('BACKEND_API');
+            onStartLikeAnalysis={(likeIds, mode) => {
+              setAnalysisMode(mode);
               setStep('DASHBOARD');
-              void handleBatchLikeAnalysis(likeIds, 'FAST_BATCH');
+              void handleBatchLikeAnalysis(likeIds, 'FAST_BATCH', mode);
             }}
-            onSkipToDashboard={() => {
+            onSkipToDashboard={(mode) => {
+              setAnalysisMode(mode);
               setItems((prev) =>
                 prev.map((i) =>
                   i.type === 'COMMENT' && i.analysisStatus === 'PENDING'
@@ -665,7 +510,7 @@ export function App() {
 
         {step === 'DASHBOARD' && (
           <>
-          <div className="dashboard-intro"><span className="eyebrow">나의 활동 보관함</span><h1>다시 읽고, 나답게 정리해요.</h1><p className="muted">{analysisMode === 'PROTOTYPE_AI' ? '시연 분석 결과입니다. 실제 AI를 호출하지 않습니다.' : analysisMode === 'BACKEND_API' ? '실제 AI 분석 모드입니다. 결과는 Gemini가 반환한 분석을 기반으로 표시합니다.' : '브라우저에서 실행한 로컬 규칙 검사 결과입니다.'} 원본을 확인하고 정리 여부를 직접 결정하세요.</p></div>
+          <div className="dashboard-intro"><span className="eyebrow">나의 활동 보관함</span><h1>다시 읽고, 나답게 정리해요.</h1><p className="muted">{analysisMode === 'PROTOTYPE_AI' ? '시연 분석 결과입니다. 실제 AI를 호출하지 않습니다.' : analysisMode === 'BACKEND_API' ? '실제 AI 분석 모드입니다. 서버에 설정된 AI로 분석합니다.' : '브라우저에서 실행한 로컬 규칙 검사 결과입니다.'} 원본을 확인하고 정리 여부를 직접 결정하세요.</p></div>
           <DashboardStep
             items={items}
             analysisMode={analysisMode}

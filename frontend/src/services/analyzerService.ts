@@ -9,6 +9,7 @@ import type {
   PersonalTasteTag,
 } from '../types/activity';
 import { CURRENT_POLICY_VERSION } from '../utils/fileParser';
+import { analyzeInstagramPosts, failedLike, likeProvider, type LikeConnection } from './instagramPostAnalysis';
 import {
   requestBackendAnalysis,
   requestBackendLikeAnalysis,
@@ -315,7 +316,6 @@ export async function analyzeBatch(params: {
   mode: AnalysisMode;
   signal: AbortSignal;
   simulateFailure?: boolean;
-  demoToken?: string;
 }): Promise<AnalyzeApiResponse> {
   const { items, mode, signal, simulateFailure } = params;
 
@@ -334,7 +334,7 @@ export async function analyzeBatch(params: {
   if (mode === 'BACKEND_API') {
     const payload = buildMinimalAnalyzePayload(items);
     const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
-    return requestBackendAnalysis(payload, { apiBase, signal, demoToken: params.demoToken });
+    return requestBackendAnalysis(payload, { apiBase, signal });
   }
 
   // PROTOTYPE_AI: 묶음당 현실적인 처리 지연 시뮬레이션 (320~620ms)
@@ -367,7 +367,6 @@ export async function analyzeOptionalLikeItem(
   item: ActivityItem,
   options?: {
     useBackend?: boolean;
-    demoToken?: string;
     signal?: AbortSignal;
   }
 ): Promise<ActivityItem> {
@@ -390,7 +389,6 @@ export async function analyzeOptionalLikeItem(
         },
         {
           apiBase,
-          demoToken: options?.demoToken,
           signal: options?.signal,
         }
       );
@@ -476,7 +474,6 @@ export async function analyzeLikeBatchFast(
   items: ActivityItem[],
   options?: {
     useBackend?: boolean;
-    demoToken?: string;
     signal?: AbortSignal;
   }
 ): Promise<ActivityItem[]> {
@@ -503,7 +500,6 @@ export async function analyzeLikeBatchFast(
   try {
     const responses = await requestBackendLikeBatchAnalysis(CURRENT_POLICY_VERSION, requests, {
       apiBase,
-      demoToken: options?.demoToken,
       signal: options?.signal,
     });
     const resMap = new Map(responses.map((r) => [r.id, r]));
@@ -546,6 +542,41 @@ export async function analyzeLikeBatchFast(
       analysisScope: '좋아요 묶음 분석 호출 실패 (재시도 가능)',
       statusDetail: message,
     }));
+  }
+}
+
+export async function runLikeAnalysis(items: ActivityItem[], mode: AnalysisMode, deep: boolean,
+  connection: LikeConnection, publish: (results: ActivityItem[]) => void) {
+  const postLikes = items.filter(item => item.dataOrigin === 'UPLOADED' && item.platform === 'INSTAGRAM'
+    && item.type === 'LIKE' && item.likeSource === 'INSTAGRAM_LIKED_POSTS');
+  let legacy = items;
+  if (mode === 'BACKEND_API' && postLikes.length) {
+    const ids = new Set(postLikes.map(item => item.id));
+    legacy = items.filter(item => !ids.has(item.id));
+    try {
+      if (await likeProvider(connection) === 'ollama') {
+        legacy = items;
+      } else {
+        for (let i = 0; i < postLikes.length; i += 9) {
+          connection.signal.throwIfAborted();
+          publish(await analyzeInstagramPosts(postLikes.slice(i, i + 9), connection));
+        }
+      }
+    } catch (error) {
+      connection.signal.throwIfAborted();
+      publish(postLikes.map(item => failedLike(item, error)));
+    }
+  }
+  const size = deep ? 1 : 5;
+  for (let i = 0; i < legacy.length; i += size) {
+    connection.signal.throwIfAborted();
+    const chunk = legacy.slice(i, i + size);
+    if (mode === 'LOCAL_ONLY') {
+      publish(chunk.map(item => ({ ...item, ...evaluateLocalOnly(item), likeAnalysisMeta: undefined })));
+    } else {
+      const options = { ...connection, useBackend: mode === 'BACKEND_API' };
+      publish(deep ? [await analyzeOptionalLikeItem(chunk[0], options)] : await analyzeLikeBatchFast(chunk, options));
+    }
   }
 }
 

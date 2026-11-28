@@ -56,6 +56,7 @@ function createBaseItem(params: {
   targetAuthor?: string;
   sourceFileName: string;
   likeCaption?: string;
+  likeSource?: ActivityItem['likeSource'];
   likeTitle?: string;
   likeHashtags?: string[];
 }): ActivityItem {
@@ -73,6 +74,7 @@ function createBaseItem(params: {
     linkTargetType: params.linkTargetType,
     targetAuthor: params.targetAuthor ? decodeMetaMojibake(params.targetAuthor) : undefined,
     sourceFileName: params.sourceFileName,
+    likeSource: params.likeSource,
     dataOrigin: 'UPLOADED',
     localRule,
     analysisStatus: isComment ? 'PENDING' : 'NOT_REQUESTED',
@@ -202,6 +204,8 @@ function parseJsonContent(rawText: string, fileName: string, idPrefix: string): 
   const data = JSON.parse(rawText);
   const items: ActivityItem[] = [];
   const lowerName = fileName.toLowerCase();
+  const baseName = lowerName.split(/[\\/>]/).pop()?.trim() || '';
+  const postFile = /^(?:liked_posts|likes_media_likes)(?:_\d+)?(?:\s*\(\d+\))*\.json$/.test(baseName);
 
   // 1) Instagram 댓글: 단일 객체, 객체 배열, 게시물/릴스 키로 감싼 배열
   const igCommentsArray = instagramCommentEntries(data, fileName);
@@ -316,6 +320,7 @@ function parseJsonContent(rawText: string, fileName: string, idPrefix: string): 
           platform: 'INSTAGRAM',
           type: 'LIKE',
           content: displayContent,
+          likeSource: postFile ? 'INSTAGRAM_LIKED_POSTS' : undefined,
           createdAt: normalizeTimestamp(entry.timestamp),
           originalUrl: href,
           linkTargetType: href ? 'POST_OR_VIDEO' : 'NONE',
@@ -332,7 +337,6 @@ function parseJsonContent(rawText: string, fileName: string, idPrefix: string): 
 
   // 3) Instagram 좋아요: 키로 감싼 배열 + 최상위 liked_posts.json 배열 지원.
   // 댓글 배열은 위에서 먼저 처리되므로 좋아요로 잘못 분류하지 않는다.
-  const baseName = lowerName.split(/[\/>]/).pop()?.trim() || '';
   const namedLikesFile = /^(?:liked_posts|liked_comments|likes_media_likes|likes_comment_likes)(?:_\d+)?(?:\(\d+\))*\.json$/.test(baseName);
   const igLikesArray: unknown[] | null = Array.isArray(data)
     ? (namedLikesFile || data.some((entry) =>
@@ -364,6 +368,8 @@ function parseJsonContent(rawText: string, fileName: string, idPrefix: string): 
           platform: 'INSTAGRAM',
           type: 'LIKE',
           content: title ? `@${title}의 게시물에 좋아요` : value || '좋아요 표시한 게시물',
+          likeSource: (Array.isArray(data) ? postFile : isJsonObject(data) && igLikesArray === data.likes_media_likes)
+            ? 'INSTAGRAM_LIKED_POSTS' : undefined,
           createdAt: normalizeTimestamp(first?.timestamp),
           originalUrl: href,
           linkTargetType: href ? 'POST_OR_VIDEO' : 'NONE',

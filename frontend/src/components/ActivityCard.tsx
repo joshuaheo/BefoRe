@@ -124,6 +124,10 @@ function PriorityAndAnalysisBadge({ item }: { item: ActivityItem }) {
     );
   }
 
+  if (item.type === 'LIKE' && item.reviewPriority === null) {
+    return <span className="badge">{item.categories.join(' · ') || '해당 콘텐츠 유형 없음'}</span>;
+  }
+
   // SUCCEEDED
   if (item.reviewPriority === 'HIGH') {
     return (
@@ -390,6 +394,8 @@ export function ActivityCard({
                 </span>
               )}
             </div>
+            {item.likeAnalysisMeta.visibleThumbnailDetails && <p><strong>썸네일 관찰</strong> {item.likeAnalysisMeta.visibleThumbnailDetails}</p>}
+            {item.likeAnalysisMeta.inferredContext && <p><strong>추정 맥락</strong> {item.likeAnalysisMeta.inferredContext}</p>}
             {item.likeAnalysisMeta.fetchedTitle && (
               <p className="text-slate-600">
                 <strong>확보된 제목:</strong> {item.likeAnalysisMeta.fetchedTitle}

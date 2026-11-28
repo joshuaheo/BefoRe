@@ -17,7 +17,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.method === 'GET' && url.pathname === '/__test/observed') return send(200,observed);
   if (req.method !== 'POST' || url.pathname !== '/api/analyze') return send(501,{error:'Not modeled'});
-  observed = {body,hasDemoToken:!!req.headers['x-demo-token']};
+  observed = {body};
   if (!body || !Array.isArray(body.items) || !body.items.length || body.items.length > 10) return send(400,{});
   const selected = scenario;
   if (selected.startsWith('status-')) return send(Number(selected.slice(7)),{});

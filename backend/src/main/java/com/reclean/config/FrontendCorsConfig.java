@@ -17,10 +17,17 @@ public class FrontendCorsConfig implements WebMvcConfigurer {
     @Override
     public void addCorsMappings(CorsRegistry registry) {
         if (!frontendOrigin.isBlank()) {
+            registry.addMapping("/api/analyze/like/provider")
+                    .allowedOrigins(frontendOrigin).allowedMethods("GET");
+            registry.addMapping("/api/instagram/posts/analyze/**")
+                    .allowedOrigins(frontendOrigin)
+                    .allowedMethods("GET", "POST", "OPTIONS")
+                    .allowedHeaders("Content-Type")
+                    .maxAge(3600);
             registry.addMapping("/api/**")
                     .allowedOrigins(frontendOrigin)
                     .allowedMethods("POST", "OPTIONS")
-                    .allowedHeaders("Content-Type", "X-Demo-Token")
+                    .allowedHeaders("Content-Type")
                     .maxAge(3600);
         }
     }

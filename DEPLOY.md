@@ -1,37 +1,42 @@
-# Re:Clean deployment: existing Vercel frontend + Render backend
+# Re:Clean deployment
 
-Use the Vercel project already owned by the frontend teammate. It may use a separate repo, a different Git branch, or a preview URL. Coordinate with the teammate to deploy the same frontend changes.
+## Local development
 
-## Local setup
+Use Java 21 for the backend. In a PowerShell terminal with the provider secrets set in the process environment:
 
-1. Run `reclean-safe-deploy-v2.ps1` at the repository root after the Gemini API integration.
-2. The script changes only `backend/src/main/resources/application.properties`, `frontend/src/services/analyzerService.ts`, and adds deployment-specific files. It does not edit `ScopeConfirmStep.tsx`.
-3. Test backend with `cd backend; .\gradlew.bat test; cd ..` and frontend with `cd frontend; npm run build; cd ..` (IntelliJ npm script runner also works).
-4. Inspect `git diff --check` and `git status`, then commit and push on `feat/ai-integration`. Do not commit Gemini API keys.
+```powershell
+cd backend
+.\gradlew.bat bootRun
+```
+
+In a second terminal:
+
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+Vite proxies /api to localhost:8080. Open http://localhost:5173.
 
 ## Render backend
 
-- New > Web Service, connect `joshuaheo/BefoRe`, branch `feat/ai-integration`.
-- Runtime: Docker, root directory: `backend`, Dockerfile path `Dockerfile`, Docker context `.`.
-- Choose Free if available; set env vars `GEMINI_API_KEY` (actual Gemini key), `RECLEAN_DEMO_TOKEN` (long random shared team passcode, distinct from API key), `FRONTEND_ORIGIN` (exact Vercel origin with `https://`, no trailing slash).
-- Optional `GEMINI_MODEL`: match the model you successfully tested locally.
-- Deploy; note your Render HTTPS origin (`https://<service>.onrender.com`).
-- Your backend has only `POST /api/analyze`; a 404 for `/` is normal.
+Deploy the branch containing the integration as a Docker web service. Set the root directory to `backend` and use its Dockerfile. Configure the following runtime environment variables:
 
-## Existing Vercel frontend
+| Variable | Value |
+| --- | --- |
+| AI_PROVIDER | gemini for Gemini and Apify, or ollama for a reachable Ollama server |
+| GEMINI_API_KEY | Backend secret for Gemini |
+| APIFY_TOKEN | Backend secret for Instagram post and reel collection |
+| FRONTEND_ORIGIN | Exact browser origin, such as https://example.vercel.app |
+| PORT | Hosting platform's port, defaults to 8080 locally |
 
-- Ask the teammate to check the connected repo, production branch, and current domain (Project > Settings > Git / Domains).
-- Their actual deployed branch must include the changed `frontend/src/services/analyzerService.ts` and new `frontend/src/vite-env.d.ts`. Pushing `feat/ai-integration` might only create a Preview, not update production.
-- On the existing Vercel project, set `VITE_API_BASE_URL` = the Render HTTPS origin (no `/api` suffix) for the appropriate Preview/Production environment and **redeploy**.
-- For the deployed site, `BACKEND_API` mode asks for the `RECLEAN_DEMO_TOKEN` via a one-time browser prompt. This is the team access code, **not** the Gemini API key. It remains in browser JS memory, not a build-time secret.
-- Set/refresh `FRONTEND_ORIGIN` in Render to exactly match the Vercel URL that people open. Redeploy Render if it changes.
+Optional overrides include GEMINI_MODEL and GEMINI_REQUESTS_PER_MINUTE (default 12). Ollama uses OLLAMA_BASE_URL and OLLAMA_MODEL. Use one backend instance for the current in-memory job store. The public analysis endpoints consume the configured provider quotas.
 
-## Caution
+## Vercel frontend
 
-A shared team passcode is basic demo access control, not comprehensive abuse protection. Keep the link within the team; run synthetic data first. The Gemini free tier has quota limits. A production service would need rate limits and stronger authorization.
+Deploy the matching frontend revision. Set the root directory to `frontend`, build command to `npm run build`, and output directory to `dist`. Set VITE_API_BASE_URL to the Render origin without a trailing slash or /api suffix, then rebuild and deploy. Provider credentials belong in the backend environment.
 
-- 401: missing/wrong demo passcode; retry analysis and re-enter it.
-- CORS blocked: Render FRONTEND_ORIGIN != actual Vercel origin (Preview and Production differ).
-- 502: Gemini upstream response or JSON validation problem; inspect Render logs.
-- 429: Gemini project rate/quota limit.
-- Render free instances may cold-start after idle periods; warm up before demo.
+## Check the deployment
+
+GET /api/analyze/like/provider on the backend returns the configured provider. To check the full Gemini integration, select server AI analysis and submit one public Instagram post from a liked_posts.json export. The frontend submits the job and polls until the result is available.

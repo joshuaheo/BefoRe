@@ -44,6 +44,10 @@ public class AnalyzeService {
         return new AnalyzeResponse(request.policyVersion(), results);
     }
 
+    public String likeProvider() {
+        return provider;
+    }
+
     public LikeAnalyzeResponse analyzeLike(LikeAnalyzeRequest request) {
         var fetched = likeMetadataFetcher != null
                 ? likeMetadataFetcher.fetch(request.originalUrl())

@@ -16,18 +16,17 @@ async function scenario(name) {
   });
   assert.equal(response.status,200);
 }
-test('HTTP success sends only masked payload and optional team access header', async()=>{
+test('HTTP success sends only masked payload', async()=>{
   await scenario('success');
-  const result=await requestBackendAnalysis(request,{...options(),demoToken:'synthetic-test-token'});
+  const result=await requestBackendAnalysis(request,options());
   assert.equal(result.results.length,request.items.length);
   const observed=await (await fetch(`${apiBase}/__test/observed`)).json();
   assert.deepEqual(observed.body,request);
-  assert.equal(observed.hasDemoToken,true);
   assert(!JSON.stringify(observed.body).includes('010-4821-9374'));
   assert.deepEqual(Object.keys(observed.body.items[0]).sort(),['id','text']);
 });
-test('HTTP 400, 401, 429, 502 and 503 return actionable failures',async()=>{
-  for(const [status,message] of [[400,/요청 형식/],[401,/접근 코드/],[429,/호출 한도/],[502,/AI 응답/],[503,/Gemini 키/]]) {
+test('HTTP 400, 429, 502 and 503 return actionable failures',async()=>{
+  for(const [status,message] of [[400,/요청 형식/],[429,/호출 한도/],[502,/AI 응답/],[503,/Gemini 키/]]) {
     await scenario(`status-${status}`);
     await assert.rejects(requestBackendAnalysis(request,options()),message);
   }

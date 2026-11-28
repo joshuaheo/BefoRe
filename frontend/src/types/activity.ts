@@ -117,10 +117,13 @@ export interface ActivityItem {
   };
   /** 좋아요 내보내기 파일에 포함된 캡션·제목·해시태그(브라우저 파싱 결과) */
   likeCaption?: string;
+  likeSource?: 'INSTAGRAM_LIKED_POSTS';
   likeTitle?: string;
   likeHashtags?: string[];
   /** 백엔드 선택적 좋아요 분석으로 확보된 공개 메타데이터 요약 */
   likeAnalysisMeta?: {
+    visibleThumbnailDetails?: string | null;
+    inferredContext?: string | null;
     fetchedTitle?: string | null;
     fetchedDescription?: string | null;
     thumbnailAnalyzed?: boolean;

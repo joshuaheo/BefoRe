@@ -507,7 +507,7 @@ export function DashboardStep({
                           >
                             {isAnalyzing
                               ? '댓글 분석 완료 후 실행 가능'
-                              : `미분석 전체 고속 AI 분석 (${allUnanalyzedLikeIds.length}건)`}
+                              : `미분석 전체 묶음 분석 (${allUnanalyzedLikeIds.length}건)`}
                           </button>
                         )
                       ))}
@@ -519,7 +519,7 @@ export function DashboardStep({
                     <div className="flex items-center justify-between text-xs font-semibold text-teal-900 tabular-nums">
                       <span>
                         {likeBatchProgress.mode === 'FAST_BATCH'
-                          ? '좋아요 캡션·해시태그 고속 묶음 AI 분석 진행 중 (5건 단위)'
+                          ? '좋아요 묶음 분석 진행 중'
                           : '좋아요 공개 링크·썸네일 정밀 AI 분석 진행 중'}
                       </span>
                       <span>
@@ -835,11 +835,10 @@ export function DashboardStep({
                   <Info className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" />
                   <div>
                     <p className="font-bold text-slate-900">
-                      좋아요 2단계 AI 필터링 안내 (댓글 통계와 별도)
+                      좋아요 분석 범위
                     </p>
                     <p className="mt-0.5 text-xs text-slate-600">
-                      <strong>1) 고속 묶음 AI 분석</strong>: 파일에 포함된 캡션·해시태그를 5건씩 묶어 빠르게 전체 1차 분류합니다. (캡션이 없는 항목은 공개 링크·썸네일을 자동 조회) ·{' '}
-                      <strong>2) 링크·썸네일 정밀 분석</strong>: 공개 링크의 OpenGraph 캡션과 대표 썸네일 이미지까지 로컬 멀티모달 AI로 정밀 검토합니다. (로그인 우회·영상 전체 재생은 수행하지 않으며 접근 제한 항목은 ‘분석 불가’로 표시)
+                      {analysisMode === 'BACKEND_API' ? 'Gemini 서버에서는 인스타 게시물 좋아요의 캡션·해시태그·썸네일을 분석해 콘텐츠 유형을 표시합니다. Ollama 서버와 다른 좋아요 기록에는 기존 텍스트·공개 링크 분석을 적용합니다.' : '현재 선택한 방식으로 브라우저에서 처리합니다.'}
                     </p>
                   </div>
                 </div>
@@ -869,7 +868,7 @@ export function DashboardStep({
                           onClick={() => void onBatchLikeAnalysis(allUnanalyzedLikeIds, 'FAST_BATCH')}
                           className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-45"
                         >
-                          미분석 전체 고속 AI 분석 ({allUnanalyzedLikeIds.length}건)
+                          미분석 전체 묶음 분석 ({allUnanalyzedLikeIds.length}건)
                         </button>
                         <button
                           type="button"
@@ -878,7 +877,7 @@ export function DashboardStep({
                           onClick={() => void onBatchLikeAnalysis(pageUnanalyzedLikeIds, 'FAST_BATCH')}
                           className="rounded-lg border border-teal-300 bg-white px-3 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-50 disabled:opacity-45"
                         >
-                          현재 페이지 고속 AI 분석 ({pageUnanalyzedLikeIds.length}건)
+                          현재 페이지 묶음 분석 ({pageUnanalyzedLikeIds.length}건)
                         </button>
                         <button
                           type="button"

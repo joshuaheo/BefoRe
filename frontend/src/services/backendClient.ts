@@ -35,7 +35,7 @@ export function validateAnalysisResponse(value: unknown, request: AnalyzeApiRequ
 }
 
 export async function requestBackendAnalysis(request: AnalyzeApiRequest, options: {
-  apiBase: string; signal: AbortSignal; demoToken?: string; timeoutMs?: number;
+  apiBase: string; signal: AbortSignal; timeoutMs?: number;
 }): Promise<AnalyzeApiResponse> {
   if (request.items.length < 1 || request.items.length > 10 ||
       new Set(request.items.map(item => item.id)).size !== request.items.length ||
@@ -51,14 +51,13 @@ export async function requestBackendAnalysis(request: AnalyzeApiRequest, options
   try {
     const response = await fetch(`${options.apiBase.replace(/\/$/, '')}/api/analyze`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(options.demoToken ? { 'X-Demo-Token': options.demoToken } : {}) },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(request),
       signal: controller.signal,
     });
     if (!response.ok) {
       const messages: Record<number, string> = {
         400: '분석 요청 형식이나 댓글 길이를 확인해 주세요.',
-        401: '서버 접근 코드가 필요하거나 올바르지 않습니다. 검토 준비 화면에서 코드를 확인해 주세요.',
         429: 'AI 호출 한도에 도달했습니다. 잠시 후 실패한 묶음을 다시 시도해 주세요.',
         502: 'AI 응답을 처리하지 못했습니다. 실패한 묶음을 다시 시도해 주세요.',
         503: 'AI 서버를 사용할 수 없습니다. 백엔드의 Gemini 키 설정과 연결 상태를 확인해 주세요.',
@@ -114,7 +113,6 @@ export async function requestBackendLikeAnalysis(
   options: {
     apiBase: string;
     signal?: AbortSignal;
-    demoToken?: string;
     timeoutMs?: number;
   }
 ): Promise<LikeAnalyzeApiResponse> {
@@ -135,7 +133,6 @@ export async function requestBackendLikeAnalysis(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...(options.demoToken ? { 'X-Demo-Token': options.demoToken } : {}),
       },
       body: JSON.stringify(request),
       signal: controller.signal,
@@ -143,7 +140,6 @@ export async function requestBackendLikeAnalysis(
     if (!response.ok) {
       const messages: Record<number, string> = {
         400: '좋아요 분석 요청 형식을 확인해 주세요.',
-        401: '서버 접근 코드가 필요하거나 올바르지 않습니다.',
         429: 'AI 호출 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.',
         502: 'AI 응답을 처리하지 못했습니다. 다시 시도해 주세요.',
         503: '백엔드 또는 로컬 Ollama 서버에 연결할 수 없습니다. 실행 상태를 확인해 주세요.',
@@ -176,7 +172,6 @@ export async function requestBackendLikeBatchAnalysis(
   options: {
     apiBase: string;
     signal?: AbortSignal;
-    demoToken?: string;
     timeoutMs?: number;
   }
 ): Promise<LikeAnalyzeApiResponse[]> {
@@ -198,7 +193,6 @@ export async function requestBackendLikeBatchAnalysis(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...(options.demoToken ? { 'X-Demo-Token': options.demoToken } : {}),
       },
       body: JSON.stringify({ policyVersion, items }),
       signal: controller.signal,
@@ -206,7 +200,6 @@ export async function requestBackendLikeBatchAnalysis(
     if (!response.ok) {
       const messages: Record<number, string> = {
         400: '좋아요 묶음 분석 요청 형식을 확인해 주세요.',
-        401: '서버 접근 코드가 필요하거나 올바르지 않습니다.',
         429: 'AI 호출 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.',
         502: 'AI 묶음 응답을 처리하지 못했습니다. 다시 시도해 주세요.',
         503: '백엔드 또는 로컬 Ollama 서버에 연결할 수 없습니다. 실행 상태를 확인해 주세요.',

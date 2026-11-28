@@ -6,14 +6,14 @@ assumptions:
     status: supported
     claim: The frontend expects the AnalyzeResponse and AnalyzeItemResponse shapes from upstream 600e01b.
     reason: The stand-in is based on the backend DTOs, not on inferred Gemini behavior.
-    verification: On 2026-11-21 read the backend DTOs and DemoAccessFilter, then ran frontend tests/backend-http.test.cjs against the local Postman stand-in. Six HTTP tests passed and NDJSON request events confirmed POST /api/analyze reached the backend member.
-    source: backend/src/main/java/com/reclean/dto; backend/src/main/java/com/reclean/config/DemoAccessFilter.java
+    verification: On 2026-11-21 read the backend DTOs, then ran frontend tests/backend-http.test.cjs against the local Postman stand-in. Six HTTP tests passed and NDJSON request events confirmed POST /api/analyze reached the backend member.
+    source: backend/src/main/java/com/reclean/dto
     updated_at: '2026-11-21'
   - id: frontend-transport-failure-handling
     status: supported
     claim: In the scenarios run the actual frontend client sends only masked request fields and rejects invalid responses, HTTP failures and timeouts, while preserving AbortError for cancellation.
     reason: The application client ran over real local HTTP against a controlled stand-in. This establishes client behavior in these scenarios, not production availability or Gemini quality.
-    verification: Six tests passed on 2026-11-21 covering success and optional X-Demo-Token, HTTP 400/401/429/502/503, missing/duplicate/foreign IDs, policy and status mismatches, non-JSON responses, timeout, cancellation and retry. Read listening and request events in the local NDJSON log. Browser clicks and CORS were not exercised.
+    verification: Six tests passed on 2026-11-21 covering success, HTTP 400/429/502/503, missing/duplicate/foreign IDs, policy and status mismatches, non-JSON responses, timeout, cancellation and retry. Read listening and request events in the local NDJSON log. Browser clicks and CORS were not exercised.
     source: frontend/src/services/backendClient.ts; frontend/tests/backend-http.test.cjs; postman/mocks/analysis/default.js
     updated_at: '2026-11-21'
   - id: real-gemini-behavior

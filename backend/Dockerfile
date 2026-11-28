@@ -11,8 +11,6 @@ RUN ./gradlew --no-daemon bootJar -x test
 FROM eclipse-temurin:21-jre
 WORKDIR /app
 ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=60 -XX:+UseSerialGC"
-# Never expose a public Gemini endpoint without a shared demo access token.
-ENV RECLEAN_REQUIRE_DEMO_TOKEN=false
 COPY --from=builder /workspace/build/libs/*.jar /app/app.jar
 EXPOSE 10000
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]

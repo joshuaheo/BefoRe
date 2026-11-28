@@ -41,7 +41,6 @@ finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($keyPointer) }
 # Java 21을 지정한 같은 창에서 backend 폴더의 gradlew.bat bootRun 실행
 ```
 
-`RECLEAN_DEMO_TOKEN`을 사용한 서버는 검토 준비 화면의 선택 입력에 팀 공유 접근 코드를 입력합니다. 여기에 Gemini API 키를 입력하지 않습니다. 이 코드는 세션 메모리에서만 유지하며 세션 초기화 시 제거합니다.
 
 ## 검증 명령
 

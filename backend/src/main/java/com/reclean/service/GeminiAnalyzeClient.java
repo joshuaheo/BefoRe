@@ -121,20 +121,33 @@ public class GeminiAnalyzeClient {
     private final String model;
     private final HttpClient httpClient;
     private final URI endpoint;
+    private final GeminiCallLimiter limiter;
+
+    public GeminiAnalyzeClient(JsonMapper json,
+            String apiKey, String model) {
+        this(json, apiKey, model, null);
+    }
 
     @Autowired
     public GeminiAnalyzeClient(JsonMapper json,
             @Value("${gemini.api-key:}") String apiKey,
-            @Value("${gemini.model:gemini-3.5-flash-lite}") String model) {
+            @Value("${gemini.model:gemini-3.5-flash-lite}") String model,
+            GeminiCallLimiter limiter) {
         this(json, apiKey, model, HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(5)).build(),
-                "https://generativelanguage.googleapis.com/v1beta/models/");
+                "https://generativelanguage.googleapis.com/v1beta/models/", limiter);
     }
 
     // Package-private constructor makes offline HTTP tests possible without changing production config.
     GeminiAnalyzeClient(JsonMapper json, String apiKey, String model,
             HttpClient httpClient, String apiBaseUrl) {
+        this(json, apiKey, model, httpClient, apiBaseUrl, null);
+    }
+
+    private GeminiAnalyzeClient(JsonMapper json, String apiKey, String model,
+            HttpClient httpClient, String apiBaseUrl, GeminiCallLimiter limiter) {
         this.json = json;
+        this.limiter = limiter;
         this.apiKey = apiKey == null ? "" : apiKey.trim();
         this.model = model;
         this.httpClient = httpClient;
@@ -161,18 +174,16 @@ public class GeminiAnalyzeClient {
                 "generationConfig", Map.of("responseMimeType", "application/json",
                         "temperature", 0.2, "maxOutputTokens", 4096)
         );
-        HttpRequest httpRequest = HttpRequest.newBuilder(endpoint)
+        var requestBuilder = HttpRequest.newBuilder(endpoint)
                 .header("Content-Type", "application/json; charset=utf-8")
                 .header("x-goog-api-key", apiKey)
-                .timeout(Duration.ofSeconds(40))
-                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))
-                .build();
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
 
         HttpResponse<String> response;
         int batchSize = request.items().size();
         long startedAt = System.nanoTime();
         try {
-            response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
+            response = sendLimited(requestBuilder, true);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             logFailure("interrupted", batchSize, startedAt, null, null, null, null);
@@ -350,16 +361,14 @@ public class GeminiAnalyzeClient {
                 "generationConfig", Map.of("responseMimeType", "application/json",
                         "temperature", 0.2, "maxOutputTokens", 1024)
         );
-        HttpRequest httpRequest = HttpRequest.newBuilder(endpoint)
+        var requestBuilder = HttpRequest.newBuilder(endpoint)
                 .header("Content-Type", "application/json; charset=utf-8")
                 .header("x-goog-api-key", apiKey)
-                .timeout(Duration.ofSeconds(40))
-                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))
-                .build();
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
 
         HttpResponse<String> response;
         try {
-            response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
+            response = sendLimited(requestBuilder, false);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "AI 요청이 중단되었습니다.");
@@ -564,15 +573,13 @@ public class GeminiAnalyzeClient {
                 "generationConfig", Map.of("responseMimeType", "application/json",
                         "temperature", 0.2, "maxOutputTokens", 4096)
         );
-        HttpRequest httpRequest = HttpRequest.newBuilder(endpoint)
+        var requestBuilder = HttpRequest.newBuilder(endpoint)
                 .header("Content-Type", "application/json; charset=utf-8")
                 .header("x-goog-api-key", apiKey)
-                .timeout(Duration.ofSeconds(40))
-                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))
-                .build();
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
         HttpResponse<String> response;
         try {
-            response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
+            response = sendLimited(requestBuilder, false);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "AI 요청이 중단되었습니다.");
@@ -731,4 +738,18 @@ public class GeminiAnalyzeClient {
             this.actualResults = actualResults;
         }
     }
+    private HttpResponse<String> sendLimited(HttpRequest.Builder requestBuilder, boolean comment)
+            throws IOException, InterruptedException {
+        long startedAt = System.nanoTime();
+        if (limiter != null && !limiter.acquire(comment, Duration.ofSeconds(35))) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "AI 분석 요청이 대기 중입니다. 잠시 후 다시 시도하세요.");
+        }
+        long remainingMs = 40_000 - Duration.ofNanos(System.nanoTime() - startedAt).toMillis();
+        var response = httpClient.send(requestBuilder.timeout(Duration.ofMillis(Math.max(1, remainingMs))).build(),
+                HttpResponse.BodyHandlers.ofString());
+        if (limiter != null && response.statusCode() == 429) limiter.defer(response.headers());
+        return response;
+    }
+
 }
