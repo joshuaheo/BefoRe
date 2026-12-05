@@ -199,9 +199,9 @@ public class GeminiAnalyzeClient {
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))
                 .build();
 
+        long startedAt = System.nanoTime();
         HttpResponse<String> response;
         int batchSize = request.items().size();
-        long startedAt = System.nanoTime();
         try {
             response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
         } catch (InterruptedException e) {
@@ -214,18 +214,7 @@ public class GeminiAnalyzeClient {
                     "AI 제공사와 통신할 수 없습니다. 잠시 후 다시 시도하세요.");
         }
         int status = response.statusCode();
-        if (status != 200) {
-            logFailure("provider_http", batchSize, startedAt, status, null, null, null);
-        }
-        if (response.statusCode() == 429) {
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
-                    "AI 호출 한도에 도달했습니다. 잠시 후 다시 시도하세요.");
-        }
-        if (response.statusCode() != 200) {
-            // Never include provider response body: it could contain user content or secrets.
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                    "AI 제공사 응답 오류 (HTTP " + response.statusCode() + "). API 키와 모델을 확인하세요.");
-        }
+        checkProviderResponse(response, "comments", batchSize, startedAt);
         if (response.body() == null || response.body().length() > MAX_RESPONSE_CHARS) {
             logFailure("response_size", batchSize, startedAt, status, null, null, null);
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI 응답 크기가 올바르지 않습니다.");
@@ -273,6 +262,48 @@ public class GeminiAnalyzeClient {
             logFailure(stage, batchSize, startedAt, status, e.getClass().getSimpleName(), finishReason, blockReason);
             throw invalid();
         }
+    }
+
+    private void checkProviderResponse(HttpResponse<String> response, String operation, int batchSize, long startedAt) {
+        int status = response.statusCode();
+        if (status == 200) return;
+        Integer code = null;
+        String identifier = "UNKNOWN";
+        Set<String> reasons = new java.util.LinkedHashSet<>();
+        String body = response.body();
+        if (body != null && body.length() <= MAX_RESPONSE_CHARS) {
+            try {
+                JsonNode error = json.readTree(body).path("error");
+                JsonNode number = error.path("code");
+                if (number.isInt() && number.asInt() >= 100 && number.asInt() <= 599) code = number.asInt();
+                String value = error.path("status").asText("");
+                if (Set.of("INVALID_ARGUMENT", "FAILED_PRECONDITION", "PERMISSION_DENIED", "UNAUTHENTICATED",
+                        "RESOURCE_EXHAUSTED", "NOT_FOUND", "INTERNAL", "UNAVAILABLE", "DEADLINE_EXCEEDED").contains(value)) {
+                    identifier = value;
+                }
+                String message = error.path("message").asText("");
+                if (message.contains("API key not valid")) reasons.add("API_KEY_INVALID");
+                if (message.contains("Invalid JSON payload")) reasons.add("INVALID_JSON_PAYLOAD");
+                for (JsonNode detail : error.path("details")) {
+                    String reason = detail.path("reason").asText("");
+                    if (Set.of("API_KEY_INVALID", "API_KEY_EXPIRED", "API_KEY_SERVICE_BLOCKED",
+                            "API_KEY_HTTP_REFERRER_BLOCKED", "API_KEY_IP_ADDRESS_BLOCKED",
+                            "SERVICE_DISABLED", "BILLING_DISABLED", "RATE_LIMIT_EXCEEDED").contains(reason)) {
+                        reasons.add(reason);
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // A malformed upstream body may contain secrets, including in parser exceptions.
+            }
+        }
+        log.warn("Gemini analysis failed: stage=provider_http operation={} model={} batchSize={} elapsedMs={} "
+                        + "providerStatus={} errorCode={} errorStatus={} reasons={}", operation, model, batchSize,
+                Duration.ofNanos(System.nanoTime() - startedAt).toMillis(), status, code, identifier, reasons);
+        if (status == 400) throw new ResponseStatusException(HttpStatus.FAILED_DEPENDENCY,
+                "Gemini가 분석 요청을 거부했습니다. 서버의 제공사 오류 식별자를 확인하세요.");
+        if (status == 429) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                "AI 호출 한도에 도달했습니다. 잠시 후 다시 시도하세요.");
+        throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI 제공사 응답 오류 (HTTP " + status + ").");
     }
 
     private void logFailure(String stage, int batchSize, long startedAt, Integer status,
@@ -388,6 +419,7 @@ public class GeminiAnalyzeClient {
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))
                 .build();
 
+        long startedAt = System.nanoTime();
         HttpResponse<String> response;
         try {
             response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
@@ -398,11 +430,8 @@ public class GeminiAnalyzeClient {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                     "AI 제공사와 통신할 수 없습니다. 잠시 후 다시 시도하세요.");
         }
-        if (response.statusCode() == 429) {
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
-                    "AI 호출 한도에 도달했습니다. 잠시 후 다시 시도하세요.");
-        }
-        if (response.statusCode() != 200 || response.body() == null || response.body().length() > MAX_RESPONSE_CHARS) {
+        checkProviderResponse(response, "like", 1, startedAt);
+        if (response.body() == null || response.body().length() > MAX_RESPONSE_CHARS) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
                     "AI 제공사 응답 오류 (HTTP " + response.statusCode() + ").");
         }
@@ -601,6 +630,7 @@ public class GeminiAnalyzeClient {
                 .timeout(Duration.ofSeconds(40))
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))
                 .build();
+        long startedAt = System.nanoTime();
         HttpResponse<String> response;
         try {
             response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
@@ -611,11 +641,8 @@ public class GeminiAnalyzeClient {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                     "AI 제공사와 통신할 수 없습니다. 잠시 후 다시 시도하세요.");
         }
-        if (response.statusCode() == 429) {
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
-                    "AI 호출 한도에 도달했습니다. 잠시 후 다시 시도하세요.");
-        }
-        if (response.statusCode() != 200 || response.body() == null || response.body().length() > MAX_RESPONSE_CHARS) {
+        checkProviderResponse(response, "like_batch", textItems.size(), startedAt);
+        if (response.body() == null || response.body().length() > MAX_RESPONSE_CHARS) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
                     "AI 제공사 응답 오류 (HTTP " + response.statusCode() + ").");
         }

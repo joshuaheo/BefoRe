@@ -5,6 +5,12 @@ import type {
   LikeAnalyzeApiResponse,
 } from '../types/activity';
 
+export class ProviderRequestRejected extends Error {
+  constructor() {
+    super('Gemini가 요청을 거부하여 후속 분석을 중단했습니다. 서버 설정과 오류 식별자를 확인해 주세요.');
+  }
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const strings = (value: unknown): value is string[] =>
@@ -56,6 +62,7 @@ export async function requestBackendAnalysis(request: AnalyzeApiRequest, options
       signal: controller.signal,
     });
     if (!response.ok) {
+      if (response.status === 424) throw new ProviderRequestRejected();
       const messages: Record<number, string> = {
         400: '분석 요청 형식이나 댓글 길이를 확인해 주세요.',
         401: '서버 접근 코드가 필요하거나 올바르지 않습니다. 검토 준비 화면에서 코드를 확인해 주세요.',
@@ -141,6 +148,7 @@ export async function requestBackendLikeAnalysis(
       signal: controller.signal,
     });
     if (!response.ok) {
+      if (response.status === 424) throw new ProviderRequestRejected();
       const messages: Record<number, string> = {
         400: '좋아요 분석 요청 형식을 확인해 주세요.',
         401: '서버 접근 코드가 필요하거나 올바르지 않습니다.',
@@ -204,6 +212,7 @@ export async function requestBackendLikeBatchAnalysis(
       signal: controller.signal,
     });
     if (!response.ok) {
+      if (response.status === 424) throw new ProviderRequestRejected();
       const messages: Record<number, string> = {
         400: '좋아요 묶음 분석 요청 형식을 확인해 주세요.',
         401: '서버 접근 코드가 필요하거나 올바르지 않습니다.',

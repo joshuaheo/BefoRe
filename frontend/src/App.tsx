@@ -1,3 +1,4 @@
+import { ProviderRequestRejected } from './services/backendClient';
 import { recordSourceCleanup, updateCleanupStatus } from './utils/cleanupState';
 import { useCallback, useRef, useState } from 'react';
 import type {
@@ -254,6 +255,16 @@ export function App() {
               break;
             }
 
+            if (err instanceof ProviderRequestRejected) {
+              const remaining = batchQueue.splice(0);
+              const skippedBatches = new Set(remaining.map(batch => batch.batchIndex));
+              const skippedItems = new Set(remaining.flatMap(batch => batch.itemIds));
+              setBatches(prev => prev.map(batch => skippedBatches.has(batch.batchIndex)
+                ? { ...batch, status: 'CANCELLED', errorMessage: err.message } : batch));
+              setItems(prev => prev.map(item => skippedItems.has(item.id)
+                ? { ...item, analysisStatus: 'NOT_REQUESTED', statusDetail: err.message } : item));
+            }
+
             const errMsg =
               err instanceof Error ? err.message : '알 수 없는 분석 오류가 발생했습니다.';
             setBatches((prev) =>
@@ -492,6 +503,8 @@ export function App() {
     setLikeBatchProgress({ running: true, completed: 0, total: ids.length, mode: batchMode });
 
     let completed = 0;
+    let providerRejected = false;
+    const onProviderRejected = () => { providerRejected = true; };
 
     if (batchMode === 'FAST_BATCH') {
       // 5건씩 묶어 고속 텍스트 분석 (로컬 모드는 내 PC Ollama/로컬 백엔드, 실제 AI 모드는 원격 Gemini)
@@ -518,6 +531,7 @@ export function App() {
         try {
           const updatedList = await analyzeLikeBatchFast(batchItems, {
             useBackend,
+            onProviderRejected,
             demoToken: backendTokenRef.current,
             signal: controller.signal,
             analysisMode: effectiveMode,
@@ -557,6 +571,7 @@ export function App() {
         }
         completed += batchItems.length;
         setLikeBatchProgress({ running: true, completed, total: ids.length, mode: batchMode });
+        if (providerRejected) break;
       }
     } else {
       for (const id of ids) {
@@ -579,6 +594,7 @@ export function App() {
         try {
           const updated = await analyzeOptionalLikeItem(target, {
             useBackend,
+            onProviderRejected,
             demoToken: backendTokenRef.current,
             signal: controller.signal,
             analysisMode: effectiveMode,
@@ -628,6 +644,7 @@ export function App() {
         }
         completed++;
         setLikeBatchProgress({ running: true, completed, total: ids.length, mode: batchMode });
+        if (providerRejected) break;
       }
     }
 
