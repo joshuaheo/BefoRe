@@ -10,6 +10,7 @@ import type {
 } from '../types/activity';
 import { CURRENT_POLICY_VERSION } from '../utils/fileParser';
 import {
+  ProviderRequestRejected,
   requestBackendAnalysis,
   requestBackendLikeAnalysis,
   requestBackendLikeBatchAnalysis,
@@ -414,6 +415,7 @@ export async function analyzeOptionalLikeItem(
   item: ActivityItem,
   options?: {
     useBackend?: boolean;
+    onProviderRejected?: () => void;
     demoToken?: string;
     signal?: AbortSignal;
     analysisMode?: AnalysisMode;
@@ -548,6 +550,7 @@ export async function analyzeOptionalLikeItem(
       if (error instanceof DOMException && error.name === 'AbortError') {
         throw error;
       }
+      if (error instanceof ProviderRequestRejected) options?.onProviderRejected?.();
       const message =
         error instanceof Error ? error.message : '좋아요 콘텐츠 분석 중 오류가 발생했습니다.';
       return {
@@ -604,6 +607,7 @@ export async function analyzeLikeBatchFast(
   items: ActivityItem[],
   options?: {
     useBackend?: boolean;
+    onProviderRejected?: () => void;
     demoToken?: string;
     signal?: AbortSignal;
     analysisMode?: AnalysisMode;
@@ -745,6 +749,7 @@ export async function analyzeLikeBatchFast(
     if (error instanceof DOMException && error.name === 'AbortError') {
       throw error;
     }
+    if (error instanceof ProviderRequestRejected) options?.onProviderRejected?.();
     const message =
       error instanceof Error ? error.message : '좋아요 묶음 분석 중 오류가 발생했습니다.';
     return items.map((item) => ({

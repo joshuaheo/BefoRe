@@ -232,3 +232,19 @@ test('probeLocalOllama rejects non-localhost URLs and picks qwen3.5:4b when inst
     globalThis.fetch = originalFetch;
   }
 });
+
+test('Gemini rejection stops scheduling and retains failed like results', async (t) => {
+  const { ProviderRequestRejected } = require('../src/services/backendClient.ts');
+  const { analyzeOptionalLikeItem } = require('../src/services/analyzerService.ts');
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 424 }));
+  const items = buildDemoDataset('compact').items;
+  const comment = items.find(item => item.type === 'COMMENT');
+  const like = items.find(item => item.type !== 'COMMENT');
+  await assert.rejects(analyzeBatch({ items: [comment], mode: 'BACKEND_API',
+    signal: new AbortController().signal }), ProviderRequestRejected);
+  let stopped = 0;
+  const options = { useBackend: true, onProviderRejected: () => stopped++ };
+  assert.equal((await analyzeOptionalLikeItem(like, options)).analysisStatus, 'FAILED');
+  assert.equal((await analyzeLikeBatchFast([like], options))[0].analysisStatus, 'FAILED');
+  assert.equal(stopped, 2);
+});
